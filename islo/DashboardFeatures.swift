@@ -4,6 +4,7 @@ import Combine
 import CoreAudio
 import Darwin
 import IOKit.graphics
+import IOKit.pwr_mgt
 import OSLog
 import QuickLookThumbnailing
 import UniformTypeIdentifiers
@@ -2278,7 +2279,18 @@ final class FocusTimerManager: ObservableObject {
 @MainActor
 final class KeepAwakeManager: ObservableObject {
     @Published private(set) var isActive = false
-    private var activity: NSObjectProtocol?
+    private var assertions: [IOPMAssertionID] = []
+
+    /// Idle sleep of the Mac and of the display, plus the network: holding
+    /// only the first two kept the Mac on, yet macOS could still let the
+    /// Wi-Fi go once the display was off (the lock screen, a hot corner,
+    /// Sleep Display). Closing the lid still sleeps the Mac; nothing an app
+    /// holds without an administrator's help changes that.
+    private static let assertionTypes = [
+        kIOPMAssertPreventUserIdleSystemSleep,
+        kIOPMAssertPreventUserIdleDisplaySleep,
+        kIOPMAssertNetworkClientActive
+    ]
 
     func toggle() {
         setActive(!isActive)
@@ -2287,13 +2299,19 @@ final class KeepAwakeManager: ObservableObject {
     func setActive(_ active: Bool) {
         guard active != isActive else { return }
         if active {
-            activity = ProcessInfo.processInfo.beginActivity(
-                options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled, .userInitiated],
-                reason: "islo. Keep Awake"
-            )
-        } else if let activity {
-            ProcessInfo.processInfo.endActivity(activity)
-            self.activity = nil
+            for type in Self.assertionTypes {
+                var id = IOPMAssertionID(0)
+                let result = IOPMAssertionCreateWithName(
+                    type as CFString,
+                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                    "islo. Keep Awake" as CFString,
+                    &id
+                )
+                if result == kIOReturnSuccess { assertions.append(id) }
+            }
+        } else {
+            assertions.forEach { IOPMAssertionRelease($0) }
+            assertions.removeAll()
         }
         isActive = active
     }

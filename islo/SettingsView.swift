@@ -1261,7 +1261,7 @@ struct SettingsView: View {
         case .shortcuts:
             text("Kısayollar uygulamasından en fazla 7 kısayol seç; çentikte renkli kutucuklar olarak durur.", "Pick up to 7 shortcuts from the Shortcuts app; they sit in the notch as coloured tiles.")
         case .keepAwake:
-            text("Açtığında Mac, sen kapatana kadar uyumaz. Çentikten tek tıkla açıp kapatırsın.", "While it's on, your Mac won't sleep until you turn it off. Toggle it from the notch in one click.")
+            text("Açtığında Mac, sen kapatana kadar uyumaz. Kapağı kapatırsan macOS Mac'i yine uyutur (şarja ve harici ekrana bağlıyken hariç) ve Wi-Fi o zaman kopar. Çentikten tek tıkla açıp kapatırsın.", "While it's on, your Mac won't sleep until you turn it off. Closing the lid still puts your Mac to sleep (unless it's plugged in with an external display), and the Wi-Fi drops then. Toggle it from the notch in one click.")
         case .weather:
             text("Veriler ücretsiz Open-Meteo'dan gelir; konum izni gerekmez. Şehir, Mac'in saat diliminden bulunur ya da yukarıdan seçilir.", "Data comes from the free Open-Meteo service with no location permission. The city comes from your Mac's time zone, or pick one above.")
         case .lyrics:

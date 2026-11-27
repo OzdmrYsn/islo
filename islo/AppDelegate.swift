@@ -682,6 +682,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             focusTimerManager.toggle()
         case "timer-reset":
             focusTimerManager.reset()
+        case "keep-awake":
+            keepAwakeManager.toggle()
         case let command where command.hasPrefix("agent-home:"):
             AgentIntegration.homeOverride = URL(fileURLWithPath: String(command.dropFirst("agent-home:".count)))
         case let command where command.hasPrefix("agent-connect:"):

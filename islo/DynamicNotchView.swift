@@ -212,6 +212,9 @@ struct DynamicNotchView: View {
     @State private var idleWingsTask: Task<Void, Never>?
     /// Draws nothing over the camera housing once it has fully shrunk back.
     @State private var isIdleSurfaceConcealed = true
+    /// Closes the open notch once the pointer has left it, however it opened.
+    @State private var autoCloseTask: Task<Void, Never>?
+    @State private var outsideClickMonitor: Any?
 
     init(
         mediaManager: MediaManager,
@@ -343,6 +346,7 @@ struct DynamicNotchView: View {
             commandEchoTask?.cancel()
             windowSettleTask?.cancel()
             idleWingsTask?.cancel()
+            stopAutoCloseWatch()
         }
         .onReceive(weatherManager.$rainAlertRevision.dropFirst()) { _ in
             guard let outlook = weatherManager.rainAlert else { return }
@@ -4711,7 +4715,17 @@ struct DynamicNotchView: View {
             try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                guard !isEchoHovered else { return }
+                if isEchoHovered {
+                    // The hover exit can be missed (the HUD changed or
+                    // resized under the pointer); trust the real pointer.
+                    if isPointer(insideFrameOf: preferredSize) {
+                        scheduleEchoHide(after: 1, animation: echoAnimation)
+                    } else {
+                        isEchoHovered = false
+                        scheduleEchoHide(after: 1.6, animation: echoAnimation)
+                    }
+                    return
+                }
                 withAnimation(echoAnimation) {
                     isCommandEchoVisible = false
                 }
@@ -4729,7 +4743,9 @@ struct DynamicNotchView: View {
         default: break
         }
         if hovering {
-            commandEchoTask?.cancel()
+            // Not cancelled outright: the check keeps the HUD up while the
+            // pointer is really on it and lets it go if the exit is missed.
+            scheduleEchoHide(after: 1)
         } else if isCommandEchoVisible {
             scheduleEchoHide(after: 1.6)
         }
@@ -5289,6 +5305,75 @@ struct DynamicNotchView: View {
             if newValue == .expanded { isCommandEchoVisible = false }
         }
         resizeSurface(to: preferredSize, animation: presentationAnimation)
+
+        if newValue == .expanded {
+            startAutoCloseWatch()
+        } else {
+            stopAutoCloseWatch()
+        }
+    }
+
+    /// The open notch closes by itself once the pointer has been on it and
+    /// left, whatever opened it: a click, a HUD, a file dropped on the shelf.
+    /// A click anywhere else closes it too. Hover events alone miss the exit
+    /// after a drop or under a panel that resized beneath a still pointer, so
+    /// the real pointer position is checked a few times a second while open.
+    private func startAutoCloseWatch() {
+        stopAutoCloseWatch()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { _ in
+            // Global monitors only see clicks that go to other apps.
+            Task { @MainActor in
+                guard presentation == .expanded,
+                      !isPointer(insideFrameOf: preferredSize) else { return }
+                closeOpenNotch()
+            }
+        }
+        autoCloseTask = Task { @MainActor in
+            var hasVisited = false
+            var outsideSince: Date?
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard !Task.isCancelled, presentation == .expanded else { return }
+                if isPointer(insideFrameOf: preferredSize) {
+                    hasVisited = true
+                    outsideSince = nil
+                    continue
+                }
+                // "Only on click" closes on a click elsewhere. A button held
+                // down is a drag on its way out (a shelf file, a screenshot)
+                // or a slider being pulled past the edge.
+                guard hasVisited,
+                      settings.activationMode != .click,
+                      !isInteracting,
+                      NSEvent.pressedMouseButtons == 0 else {
+                    outsideSince = nil
+                    continue
+                }
+                let since = outsideSince ?? Date()
+                outsideSince = since
+                if Date().timeIntervalSince(since) >= settings.collapseDelay {
+                    closeOpenNotch()
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopAutoCloseWatch() {
+        autoCloseTask?.cancel()
+        autoCloseTask = nil
+        if let outsideClickMonitor {
+            NSEvent.removeMonitor(outsideClickMonitor)
+            self.outsideClickMonitor = nil
+        }
+    }
+
+    private func closeOpenNotch() {
+        hoverTask?.cancel()
+        isPinned = false
+        setPresentation(.idle)
     }
 
     /// Animates the visible surface to `target`. The window jumps straight
