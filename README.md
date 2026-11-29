@@ -1,10 +1,68 @@
-# islo.
+<p align="center">
+  <img src="docs/assets/islo-icon.png" width="96" alt="islo. app icon">
+</p>
 
-[Türkçe](#türkçe) · [English](#english) · [Website](https://ozdmrysn.github.io/islo/) · [Releases](https://github.com/OzdmrYsn/islo/releases)
+<h1 align="center">islo.</h1>
 
-islo. brings Music, focus tools and quick utilities to the top of macOS. It blends into the camera notch on compatible MacBooks and draws a notch of its own at the top of displays without one.
+<p align="center">
+  <b>Your notch, finally useful.</b><br>
+  Music, your day, AI coding agents and quick tools in the MacBook camera notch.<br>
+  On displays without a notch, islo. draws one of its own.
+</p>
 
-> Minimum system: macOS 13 · Universal binary: Apple Silicon + Intel
+<p align="center">
+  <a href="https://github.com/OzdmrYsn/islo/releases/latest/download/islo.dmg"><b>Download islo.dmg</b></a> ·
+  <a href="https://ozdmrysn.github.io/islo/">Website</a> ·
+  <a href="https://github.com/OzdmrYsn/islo/releases">Releases</a> ·
+  <a href="#türkçe">Türkçe</a> ·
+  <a href="#english">English</a>
+</p>
+
+<p align="center">
+  <img alt="Latest release" src="https://img.shields.io/github/v/release/OzdmrYsn/islo?label=release&color=111111">
+  <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-111111">
+  <img alt="Universal: Apple Silicon and Intel" src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-111111">
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/notch-expanded.png" width="780" alt="The open islo. notch: a Spotify track playing, the date and weather, and a running Claude Code session">
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/notch-music.png" width="285" alt="The closed notch while music plays: album artwork and a live equalizer"><br>
+  <sub>Closed notch while music plays</sub>
+</p>
+
+<p align="center">
+  <img src="docs/assets/readme/notch-agent.png" width="655" alt="The closed notch announcing that a Claude Code session finished, with an Open button"><br>
+  <sub>Closed notch when Claude Code finishes a task</sub>
+</p>
+
+## Highlights
+
+- **Now playing:** Music, Spotify and YouTube Music in your browser, with artwork, synced lyrics and audio-output switching.
+- **AI coding agents:** see running Claude Code and Codex sessions, get told when they finish, and approve or deny their permission requests from the notch.
+- **Your day:** the next calendar event with a Join button, weather with rain alerts, and a timer with Pomodoro.
+- **Calls:** answer or decline calls from your iPhone in the notch.
+- **Quick tools:** a file shelf with AirDrop, clipboard history, screenshot previews, download progress and Keep Awake.
+- **Native:** SwiftUI + AppKit, no Dock icon, signed automatic updates through Sparkle. macOS 13 or later, Apple Silicon and Intel.
+
+### A look around
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/notch-agents.png" alt="Agents tab: finished Claude Code sessions with their last message"><br><sub>Agents: Claude Code and Codex sessions</sub></td>
+    <td width="50%"><img src="docs/assets/readme/notch-calendar.png" alt="Calendar tab: today's date, this week and a new event button"><br><sub>Calendar: this week and your next event</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/readme/notch-shelf.png" alt="File Shelf tab: drop files on the notch to keep them at hand"><br><sub>File Shelf: drop files on the notch, AirDrop them later</sub></td>
+    <td width="50%"><img src="docs/assets/readme/notch-clipboard.png" alt="Clipboard tab: copied text and links collect here"><br><sub>Clipboard: text and links you copied</sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots are from the Turkish interface; islo. also runs in English.</sub>
+
+If islo. makes your notch useful, a star on GitHub helps other Mac users find it.
 
 ## Türkçe
 
