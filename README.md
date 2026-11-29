@@ -22,6 +22,7 @@
   <img alt="Latest release" src="https://img.shields.io/github/v/release/OzdmrYsn/islo?label=release&color=111111">
   <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-111111">
   <img alt="Universal: Apple Silicon and Intel" src="https://img.shields.io/badge/Apple%20Silicon%20%2B%20Intel-universal-111111">
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-111111"></a>
 </p>
 
 <p align="center">
@@ -197,6 +198,10 @@ To prepare a new release:
 Keep a password-protected `.p12` backup of this identity outside the repository and never commit it: a release signed with a different certificate makes users grant permissions again.
 
 The certificate is not an Apple Developer ID, so Gatekeeper still shows the first-launch warning. Developer ID signing and notarization are recommended for polished public distribution.
+
+## License
+
+islo. is released under the [MIT License](LICENSE). / islo. [MIT Lisansı](LICENSE) ile yayınlanır.
 
 ---
 
