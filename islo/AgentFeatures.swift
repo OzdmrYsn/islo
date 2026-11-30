@@ -59,6 +59,8 @@ struct AgentSession: Identifiable, Equatable {
     var note: String
     /// The app the session lives in (a terminal, an editor), to bring forward.
     var hostBundleID: String?
+    /// The agent's own record of the conversation, when its hooks name it.
+    var transcriptPath: String?
 
     var project: String {
         let name = (cwd as NSString).lastPathComponent
@@ -81,8 +83,12 @@ enum AgentEvent {
 final class AgentHub: ObservableObject {
     static let shared = AgentHub()
 
-    @Published private(set) var sessions: [AgentSession] = []
+    @Published private(set) var sessions: [AgentSession] = [] {
+        didSet { updateWatchdog() }
+    }
     @Published private(set) var pending: [AgentPermission] = []
+    /// Looks after working sessions that went quiet without a word.
+    private var watchdog: Timer?
 
     /// Told about everything worth a HUD.
     var onEvent: ((AgentEvent) -> Void)?
@@ -186,6 +192,9 @@ final class AgentHub: ObservableObject {
         let cwd = payload["cwd"] as? String ?? ""
         let event = payload["hook_event_name"] as? String ?? ""
         touch(sessionID, source: source, cwd: cwd, host: host)
+        if let transcript = payload["transcript_path"] as? String, !transcript.isEmpty {
+            update(sessionID) { $0.transcriptPath = transcript }
+        }
 
         switch event {
         case "SessionStart":
@@ -293,6 +302,75 @@ final class AgentHub: ObservableObject {
             )
             if sessions.count > 12 { sessions = Array(sessions.prefix(12)) }
         }
+    }
+
+    // MARK: Sessions that went quiet
+
+    /// An agent stopped with Esc, or a closed terminal, sends no hook, so
+    /// without this a session would show "working" for good.
+    private func updateWatchdog() {
+        let needed = sessions.contains { $0.state == .working }
+        if needed, watchdog == nil {
+            let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.settleQuietSessions() }
+            }
+            timer.tolerance = 5
+            watchdog = timer
+        } else if !needed, let watchdog {
+            watchdog.invalidate()
+            self.watchdog = nil
+        }
+    }
+
+    private func settleQuietSessions() {
+        let now = Date()
+        for session in sessions where session.state == .working {
+            // The terminal or editor it ran in has quit.
+            if let host = session.hostBundleID,
+               NSRunningApplication.runningApplications(withBundleIdentifier: host).isEmpty {
+                forget(session)
+                continue
+            }
+            // Give a new prompt a moment to reach the record first.
+            guard now.timeIntervalSince(session.since) > 20 else { continue }
+            let lastWrite = Self.lastWrite(transcript: session.transcriptPath, sessionID: session.id)
+            let quiet = now.timeIntervalSince(max(lastWrite ?? session.since, session.since))
+            // Twenty quiet minutes with a record to watch (its subagents
+            // count too), two hours without one.
+            let stale = quiet > (lastWrite == nil ? 7_200 : 1_200)
+            if stale || session.transcriptPath.map(Self.endsInterrupted) == true {
+                update(session.id) { $0.state = .idle; $0.since = now; $0.note = "" }
+            }
+        }
+    }
+
+    /// The newest write to the session's record or its subagents' records.
+    private static func lastWrite(transcript: String?, sessionID: String) -> Date? {
+        guard let transcript else { return nil }
+        let files = FileManager.default
+        func modified(_ path: String) -> Date? {
+            (try? files.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+        }
+        var dates = [modified(transcript)].compactMap { $0 }
+        let subagents = ((transcript as NSString).deletingLastPathComponent as NSString)
+            .appendingPathComponent(sessionID + "/subagents")
+        for name in (try? files.contentsOfDirectory(atPath: subagents)) ?? [] where name.hasSuffix(".jsonl") {
+            if let date = modified((subagents as NSString).appendingPathComponent(name)) { dates.append(date) }
+        }
+        return dates.max()
+    }
+
+    /// Claude Code notes an Esc in the record and runs no Stop hook.
+    private static func endsInterrupted(_ transcript: String) -> Bool {
+        guard let handle = FileHandle(forReadingAtPath: transcript) else { return false }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return false }
+        try? handle.seek(toOffset: end > 4_096 ? end - 4_096 : 0)
+        guard let data = try? handle.readToEnd() else { return false }
+        let lastLine = String(decoding: data, as: UTF8.self)
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .last ?? ""
+        return lastLine.contains("[Request interrupted by user")
     }
 
     private func update(_ id: String, _ change: (inout AgentSession) -> Void) {

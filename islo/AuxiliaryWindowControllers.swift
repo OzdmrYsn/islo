@@ -86,7 +86,7 @@ final class OnboardingWindowController: NSWindowController {
             defer: false
         )
         window.title = settings.language.value(
-            turkish: "islo.'ya Hoş Geldiniz",
+            turkish: "islo.'ya hoş geldin",
             english: "Welcome to islo."
         )
         window.styleMask.insert(.fullSizeContentView)

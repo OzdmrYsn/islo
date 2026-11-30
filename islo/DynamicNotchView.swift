@@ -215,6 +215,8 @@ struct DynamicNotchView: View {
     /// Closes the open notch once the pointer has left it, however it opened.
     @State private var autoCloseTask: Task<Void, Never>?
     @State private var outsideClickMonitor: Any?
+    /// ⌘C while the screenshot preview is up.
+    @State private var screenshotCopyMonitors: [Any] = []
 
     init(
         mediaManager: MediaManager,
@@ -347,6 +349,10 @@ struct DynamicNotchView: View {
             windowSettleTask?.cancel()
             idleWingsTask?.cancel()
             stopAutoCloseWatch()
+            setScreenshotCopyKey(enabled: false)
+        }
+        .onChange(of: shownScreenshot?.url) { url in
+            setScreenshotCopyKey(enabled: url != nil)
         }
         .onReceive(weatherManager.$rainAlertRevision.dropFirst()) { _ in
             guard let outlook = weatherManager.rainAlert else { return }
@@ -455,7 +461,13 @@ struct DynamicNotchView: View {
             }
         }
         .onChange(of: settings.dashboardFocusTimerEnabled) { enabled in
-            if !enabled, dashboardSection == .timer { dashboardSection = .home }
+            guard !enabled else { return }
+            if dashboardSection == .timer { dashboardSection = .home }
+            // Off means off: no hidden countdown ringing later.
+            focusTimerManager.reset()
+        }
+        .onChange(of: settings.calendarEnabled) { enabled in
+            if !enabled, dashboardSection == .calendar { dashboardSection = .home }
         }
         .onChange(of: settings.dashboardFileShelfEnabled) { enabled in
             if !enabled, dashboardSection == .shelf { dashboardSection = .home }
@@ -644,8 +656,8 @@ struct DynamicNotchView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(compactAccessibilityText))
-        .accessibilityHint(Text("Shows media controls"))
-        .help("Open media controls")
+        .accessibilityHint(Text(localized("islo.'yu açar", "Opens islo.")))
+        .help(localized("islo.'yu aç", "Open islo."))
     }
 
     private var notchedCompactContent: some View {
@@ -1063,7 +1075,7 @@ struct DynamicNotchView: View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(formatted(context.date, template: "EEE").uppercased())
+                    Text(formatted(context.date, template: "EEE").uppercased(with: interfaceLocale))
                         .font(.system(size: 9, weight: .bold))
                         .tracking(0.8)
                         .foregroundStyle(Color.red.opacity(0.85))
@@ -1607,7 +1619,7 @@ struct DynamicNotchView: View {
             HStack(spacing: 14) {
                 dashboardCard {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(dashboardWeekday(context.date).uppercased())
+                        Text(dashboardWeekday(context.date).uppercased(with: interfaceLocale))
                             .font(.system(size: 10, weight: .bold))
                             .tracking(1.2)
                             .foregroundStyle(Color.red.opacity(0.85))
@@ -1860,6 +1872,12 @@ struct DynamicNotchView: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                // Switching resets the countdown; not by accident mid-session.
+                .disabled(focusTimerManager.isRunning && !isSelected)
+                .opacity(focusTimerManager.isRunning && !isSelected ? 0.4 : 1)
+                .help(focusTimerManager.isRunning && !isSelected
+                      ? localized("Değiştirmek için önce sayacı duraklat", "Pause the countdown to switch")
+                      : "")
             }
         }
         .padding(3)
@@ -2461,6 +2479,13 @@ struct DynamicNotchView: View {
 
     /// The agent's question with its choices as buttons; a question in
     /// several parts is asked one part at a time.
+    /// "12:05" under an hour, "1:12:05" past it.
+    private func agentClock(_ seconds: Int) -> String {
+        seconds >= 3_600
+            ? String(format: "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60)
+            : String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+
     private func agentQuestionView(_ permission: AgentPermission) -> some View {
         let picked = agentAnswers[permission.id] ?? []
         let index = min(picked.count, permission.questions.count - 1)
@@ -2545,7 +2570,7 @@ struct DynamicNotchView: View {
 
     private func agentStateText(_ session: AgentSession, now: Date) -> String {
         let elapsed = max(0, Int(now.timeIntervalSince(session.since)))
-        let clock = String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
+        let clock = agentClock(elapsed)
         switch session.state {
         case .working: return localized("Çalışıyor · \(clock)", "Working · \(clock)")
         case .waiting: return localized("Seni bekliyor", "Waiting for you") + (session.note.isEmpty ? "" : " · \(session.note)")
@@ -2587,7 +2612,7 @@ struct DynamicNotchView: View {
         } else if let session = agentHub.sessions.first(where: { $0.state == .working }) {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let elapsed = max(0, Int(context.date.timeIntervalSince(session.since)))
-                Text(String(format: "%02d:%02d", elapsed / 60, elapsed % 60))
+                Text(agentClock(elapsed))
                     .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                     .foregroundStyle(Color.white)
                     .lineLimit(1)
@@ -2737,7 +2762,7 @@ struct DynamicNotchView: View {
                         .fill(primaryColor.opacity(0.1))
                         .frame(height: 0.5)
                         .padding(.vertical, 8)
-                    Text(localized("\(imageCount) görsel · \(items.count - imageCount) belge", "\(imageCount) images · \(items.count - imageCount) documents"))
+                    Text(localized("\(imageCount) görsel · \(items.count - imageCount) belge", "\(imageCount) image\(imageCount == 1 ? "" : "s") · \(items.count - imageCount) document\(items.count - imageCount == 1 ? "" : "s")"))
                         .font(.system(size: 10, weight: .medium))
                         .foregroundStyle(primaryColor.opacity(0.6))
                 }
@@ -2762,7 +2787,7 @@ struct DynamicNotchView: View {
                         emptyState(
                             "arrow.down.doc",
                             items.isEmpty
-                                ? localized("Dosyaları çentiğe sürükleyerek rafa ekleyin.", "Drag files onto the notch to add them.")
+                                ? localized("Dosyaları çentiğe sürükleyip rafa ekle.", "Drag files onto the notch to add them.")
                                 : localized("Bu filtrede dosya yok.", "No files in this filter.")
                         )
                     } else {
@@ -2866,7 +2891,7 @@ struct DynamicNotchView: View {
                 if let selected {
                     selectedClipboardCard(selected)
                 } else {
-                    emptyState("list.clipboard", localized("Kopyaladığınız metinler burada görünür.", "Copied text appears here."))
+                    emptyState("list.clipboard", localized("Kopyaladığın metinler burada görünür.", "Copied text appears here."))
                 }
             }
             .frame(width: 230)
@@ -3014,7 +3039,7 @@ struct DynamicNotchView: View {
                     Text(
                         settings.isAccessibilityTrusted
                             ? localized("bu oturumda gelen bildirim", "notifications this session")
-                            : localized("Ayarlar › İzinler'den Erişilebilirlik izni verin.", "Allow Accessibility in Settings › Permissions.")
+                            : localized("Ayarlar › İzinler'den Erişilebilirlik iznini ver.", "Allow Accessibility in Settings › Permissions.")
                     )
                     .font(.system(size: 10))
                     .foregroundStyle(primaryColor.opacity(0.55))
@@ -3228,7 +3253,8 @@ struct DynamicNotchView: View {
             case .shortcuts: settings.shortcutsEnabled
             case .agents: settings.agentsEnabled
             case .clipboard: settings.dashboardClipboardEnabled
-            case .home, .calendar: true
+            case .calendar: settings.calendarEnabled
+            case .home: true
             }
         }
     }
@@ -3522,7 +3548,7 @@ struct DynamicNotchView: View {
         case .unavailable:
             return (-4, localized("Sözlere şu an ulaşılamıyor", "Lyrics are unavailable right now"), localized("LRCLIB meşgul · birazdan yeniden denenecek", "LRCLIB is busy · trying again shortly"))
         case .idle:
-            return (-6, mediaManager.hasActiveTrack ? "♪" : localized("Çalan şarkı yok", "Nothing playing"), "")
+            return (-6, mediaManager.hasActiveTrack ? "♪" : localized("Çalan bir şey yok", "Nothing playing"), "")
         }
     }
 
@@ -3803,7 +3829,10 @@ struct DynamicNotchView: View {
                 if layout.hasCameraHousing {
                     Color.clear.frame(width: layout.cameraHousingWidth).accessibilityHidden(true)
                 }
-                Text(localized("Sürükleyip bırakabilirsin", "Drag it anywhere"))
+                // Other apps' keys reach islo. only with Accessibility.
+                Text(settings.isAccessibilityTrusted
+                     ? localized("⌘C ile kopyala", "⌘C to copy")
+                     : localized("Sürükleyip bırakabilirsin", "Drag it anywhere"))
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .lineLimit(1)
@@ -3842,11 +3871,7 @@ struct DynamicNotchView: View {
                         .truncationMode(.middle)
                     HStack(spacing: 6) {
                         echoAction("doc.on.doc", localized("Kopyala", "Copy"), id: "copy") {
-                            let pasteboard = NSPasteboard.general
-                            pasteboard.clearContents()
-                            var objects: [NSPasteboardWriting] = [capture.url as NSURL]
-                            if let image = NSImage(contentsOf: capture.url) { objects.insert(image, at: 0) }
-                            pasteboard.writeObjects(objects)
+                            copyScreenshot(capture)
                         }
                         echoAction("tray.and.arrow.down", localized("Rafa ekle", "Shelf"), id: "shelf") {
                             fileShelfManager.add(capture.url)
@@ -3866,6 +3891,63 @@ struct DynamicNotchView: View {
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onHover(perform: echoHoverChanged)
+    }
+
+    /// The image itself, for pasting into a chat or a document, and the
+    /// file, for pasting into Finder.
+    private func copyScreenshot(_ capture: ScreenshotCapture) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        var objects: [NSPasteboardWriting] = [capture.url as NSURL]
+        if let image = NSImage(contentsOf: capture.url) { objects.insert(image, at: 0) }
+        pasteboard.writeObjects(objects)
+    }
+
+    /// The screenshot the preview shows right now, if it is up.
+    private var shownScreenshot: ScreenshotCapture? {
+        guard isCommandEchoVisible, case .screenshotPreview(let capture) = displayedEcho else { return nil }
+        return capture
+    }
+
+    /// While the preview is up, ⌘C copies the screenshot: in other apps
+    /// through a global monitor, in islo.'s own windows through a local one.
+    private func setScreenshotCopyKey(enabled: Bool) {
+        screenshotCopyMonitors.forEach(NSEvent.removeMonitor)
+        screenshotCopyMonitors = []
+        guard enabled else { return }
+        func isCopy(_ event: NSEvent) -> Bool {
+            let modifiers = event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .numericPad, .function, .help])
+            return modifiers == .command && event.charactersIgnoringModifiers?.lowercased() == "c"
+        }
+        let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { event in
+            guard isCopy(event) else { return }
+            Task { @MainActor in copyShownScreenshotFromKey() }
+        }
+        let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            if isCopy(event) {
+                Task { @MainActor in copyShownScreenshotFromKey() }
+            }
+            return event
+        }
+        screenshotCopyMonitors = [global, local].compactMap { $0 }
+    }
+
+    private func copyShownScreenshotFromKey() {
+        guard let capture = shownScreenshot else { return }
+        // The app in front copies its own selection on the same ⌘C; writing
+        // a moment later makes the screenshot what ends up on the clipboard.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            copyScreenshot(capture)
+            let written = NSPasteboard.general.changeCount
+            withAnimation(.easeOut(duration: 0.15)) { echoActionDone = "copy" }
+            scheduleEchoHide(after: 1.4)
+            // A slow app can still write after that; write once more.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                if NSPasteboard.general.changeCount != written { copyScreenshot(capture) }
+            }
+        }
     }
 
     /// A finished download: open it or show it in Finder.
@@ -4528,7 +4610,7 @@ struct DynamicNotchView: View {
     private var commandEchoTrailing: some View {
         Group {
             if let value = commandEchoValue {
-                AnimatedPercentText(value: value)
+                AnimatedPercentText(value: value, isTurkish: settings.language == .turkish)
                     .font(.system(size: 13, weight: .bold).monospacedDigit())
                     .animation(.spring(response: 0.22, dampingFraction: 0.9), value: value)
             } else {
@@ -4663,6 +4745,10 @@ struct DynamicNotchView: View {
         var continuesRequest = false
         if case .request = displayedEcho, case .request = incoming { continuesRequest = true }
         if isCommandEchoVisible, displayedEcho.isImportant, !incoming.isImportant, !continuesRequest { return }
+        // A ringing call or an AirDrop waiting for an answer keeps the notch:
+        // macOS's own banner is held back meanwhile, so covering it would
+        // leave nowhere to answer. Notifications still collect in their tab.
+        if isCommandEchoVisible, case .request = displayedEcho, displayedEcho.isImportant, !continuesRequest { return }
         commandEchoTask?.cancel()
         // A HUD swapped out under the pointer never reports the hover
         // ending; the new one starts clean so it can dismiss itself.
@@ -5297,6 +5383,9 @@ struct DynamicNotchView: View {
                case .notification = displayedEcho {
                 dashboardSection = .notifications
             }
+            // Selecting the tab marks them read; opening onto it already
+            // selected must too.
+            if dashboardSection == .notifications { notificationMonitor.markAllRead() }
         }
 
         withAnimation(presentationAnimation) {
@@ -5602,6 +5691,11 @@ struct DynamicNotchView: View {
 
     private var accent: Color { settings.accentTheme.color }
 
+    /// Turkish capitals keep their dots: "PAZARTESİ", not "PAZARTESI".
+    private var interfaceLocale: Locale {
+        Locale(identifier: settings.language == .turkish ? "tr_TR" : "en_US")
+    }
+
     private var panelColor: Color { .black }
 
     /// Solid, like the notch it stands for, with or without a camera housing.
@@ -5666,10 +5760,10 @@ struct DynamicNotchView: View {
                 : localized("Ajan çalışıyor", "An agent is working")
         }
         guard mediaManager.hasActiveTrack else {
-            return "Media controls. Nothing is currently playing."
+            return localized("islo. Çalan bir şey yok.", "islo. Nothing is playing.")
         }
 
-        let state = mediaManager.isPlaying ? "Playing" : "Paused"
+        let state = mediaManager.isPlaying ? localized("Çalıyor", "Playing") : localized("Duraklatıldı", "Paused")
         return "\(trackTitle), \(artistTitle). \(state)."
     }
 
@@ -5947,6 +6041,8 @@ private struct RingingSymbol: View {
 
 private struct AnimatedPercentText: View, Animatable {
     var value: Double
+    /// "%64" in Turkish, "64%" in English.
+    var isTurkish = false
 
     var animatableData: Double {
         get { value }
@@ -5954,7 +6050,8 @@ private struct AnimatedPercentText: View, Animatable {
     }
 
     var body: some View {
-        Text("\(Int((value * 100).rounded()))%")
+        let percent = Int((value * 100).rounded())
+        Text(isTurkish ? "%\(percent)" : "\(percent)%")
     }
 }
 

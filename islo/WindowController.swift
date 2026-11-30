@@ -47,8 +47,7 @@ final class FloatingNotchWindowController: NSWindowController {
         self.clipboardHistoryManager = clipboardHistoryManager
         self.notificationMonitor = notificationMonitor
 
-        let targetScreen = NSScreen.screens.first ?? NSScreen.main
-        let layout = NotchLayout(screen: targetScreen)
+        let layout = NotchLayout(screen: Self.screen(for: settings.notchDisplay))
         self.layout = layout
         currentSize = layout.size(
             for: .idle,
@@ -94,6 +93,20 @@ final class FloatingNotchWindowController: NSWindowController {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.scheduleVisibilityRefresh()
+            }
+            .store(in: &cancellables)
+
+        settings.$notchDisplay
+            .dropFirst()
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                // The new value is set once this sink returns.
+                DispatchQueue.main.async {
+                    self?.refreshLayoutIfNeeded()
+                    self?.reposition(animated: false)
+                    self?.scheduleVisibilityRefresh()
+                }
             }
             .store(in: &cancellables)
     }
@@ -218,11 +231,18 @@ final class FloatingNotchWindowController: NSWindowController {
         }
     }
 
+    private var preferredScreen: NSScreen? {
+        Self.screen(for: settings.notchDisplay)
+    }
+
     /// `NSScreen.screens.first` is the display that owns the menu bar, which is a
     /// better stable target for a top-center utility than `NSScreen.main` (the
-    /// latter follows keyboard focus).
-    private var preferredScreen: NSScreen? {
-        NSScreen.screens.first ?? NSScreen.main
+    /// latter follows keyboard focus). The MacBook's own display when the user
+    /// picked it and it is on (lid open).
+    private static func screen(for choice: NotchDisplay) -> NSScreen? {
+        let menuBarScreen = NSScreen.screens.first ?? NSScreen.main
+        guard choice == .builtIn else { return menuBarScreen }
+        return NSScreen.screens.first(where: \.isBuiltIn) ?? menuBarScreen
     }
 
     /// Screen safe-area values can change when the menu-bar display changes,
@@ -400,5 +420,13 @@ private enum FullScreenSpaceDetector {
         let type = (currentSpace["type"] as? NSNumber)?.intValue
         let ownerPID = (currentSpace["pid"] as? NSNumber)?.int32Value
         return type == 4 && ownerPID == processIdentifier
+    }
+}
+
+extension NSScreen {
+    /// The Mac's own panel (a MacBook's display), not an external monitor.
+    var isBuiltIn: Bool {
+        guard let number = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else { return false }
+        return CGDisplayIsBuiltin(CGDirectDisplayID(number.uint32Value)) != 0
     }
 }

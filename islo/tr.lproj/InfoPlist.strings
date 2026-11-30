@@ -1,3 +1,5 @@
 "NSAppleEventsUsageDescription" = "islo., çalan parçayı göstermek ve medya kontrollerini çalıştırmak için Music, Spotify ve tarayıcıdaki YouTube Music ile iletişim kurar.";
 "NSCalendarsFullAccessUsageDescription" = "islo., sıradaki etkinliğini çentikte göstermek ve toplantıdan önce seni uyarmak için takvimini okur.";
 "NSCalendarsUsageDescription" = "islo., sıradaki etkinliğini çentikte göstermek ve toplantıdan önce seni uyarmak için takvimini okur.";
+"NSDesktopFolderUsageDescription" = "islo., yeni bir ekran görüntüsünü çentikte açmak için ekran görüntülerinin kaydedildiği klasörü izler.";
+"NSDownloadsFolderUsageDescription" = "islo., indirmelerin ilerlemesini ve biten dosyaları çentikte göstermek için İndirilenler klasörünü izler.";

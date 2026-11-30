@@ -117,6 +117,23 @@ enum NotchIdleMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Where islo. sits while an external display is connected.
+enum NotchDisplay: String, CaseIterable, Identifiable {
+    /// The display with the menu bar (islo.'s place so far).
+    case menuBar
+    /// The MacBook's own display, with its camera notch.
+    case builtIn
+
+    var id: String { rawValue }
+
+    func title(language: AppLanguage) -> String {
+        switch self {
+        case .menuBar: language.value(turkish: "Menü çubuğunun ekranı", english: "Menu bar display")
+        case .builtIn: language.value(turkish: "MacBook ekranı", english: "MacBook display")
+        }
+    }
+}
+
 enum NotchActivationMode: String, CaseIterable, Identifiable {
     case hover
     case click
@@ -149,16 +166,16 @@ enum NotchActivationMode: String, CaseIterable, Identifiable {
         case .hover:
             language.value(
                 turkish: "İşaretçi islo.'nun herhangi bir yerine geldiğinde açılır.",
-                english: "Opens when the pointer reaches any part of islo.."
+                english: "Opens when the pointer reaches any part of it."
             )
         case .click:
             language.value(
-                turkish: "Kendiliğinden açılmaz; kompakt görünüme tıklamanız gerekir.",
+                turkish: "Kendiliğinden açılmaz; açmak için çentiğe tıkla.",
                 english: "Never opens automatically; click the compact island to open it."
             )
         case .activationZone:
             language.value(
-                turkish: "Yalnızca çentiğin üst-orta bölümüne geldiğinizde açılır.",
+                turkish: "Yalnızca işaretçi çentiğin üst ortasına gelince açılır.",
                 english: "Opens only when the pointer reaches the top-center notch area."
             )
         }
@@ -293,6 +310,7 @@ final class AppSettings: ObservableObject {
         static let language = "general.language"
         static let notchIdleMode = "appearance.notchIdleMode"
         static let activationMode = "interaction.activationMode"
+        static let notchDisplay = "interaction.notchDisplay"
         static let expandOnHover = "interaction.expandOnHover"
         static let collapseDelay = "interaction.collapseDelay"
         static let showOnTrackChange = "interaction.showOnTrackChange"
@@ -353,6 +371,10 @@ final class AppSettings: ObservableObject {
         didSet {
             defaults.set(notchIdleMode.rawValue, forKey: Key.notchIdleMode)
         }
+    }
+
+    @Published var notchDisplay: NotchDisplay {
+        didSet { defaults.set(notchDisplay.rawValue, forKey: Key.notchDisplay) }
     }
 
     @Published var activationMode: NotchActivationMode {
@@ -627,6 +649,8 @@ final class AppSettings: ObservableObject {
             rawValue: defaults.string(forKey: Key.notchIdleMode) ?? ""
         ) ?? .visibleIsland
 
+        notchDisplay = NotchDisplay(rawValue: defaults.string(forKey: Key.notchDisplay) ?? "") ?? .menuBar
+
         if let savedMode = NotchActivationMode(
             rawValue: defaults.string(forKey: Key.activationMode) ?? ""
         ) {
@@ -782,9 +806,12 @@ final class AppSettings: ObservableObject {
     func completeOnboarding() {
         onboardingCompleted = true
         defaults.set(true, forKey: Key.onboardingCompleted)
+        refreshPermissionState()
     }
 
     func resetInteractionDefaults() {
+        notchIdleMode = .visibleIsland
+        notchDisplay = .menuBar
         activationMode = .hover
         collapseDelay = 0.28
         showOnTrackChange = true
@@ -922,7 +949,10 @@ final class AppSettings: ObservableObject {
     private func refreshFolderStates() {
         for folder in ProtectedFolder.allCases {
             let url = folderURL(folder)
-            guard isFolderFeatureEnabled(folder),
+            // Touching a guarded folder makes macOS ask; not over the
+            // welcome guide, before the user has seen what islo. is.
+            guard onboardingCompleted,
+                  isFolderFeatureEnabled(folder),
                   ProtectedFolder.privacyService(for: url) != nil else {
                 if folderStates[folder] != nil { folderStates[folder] = nil }
                 continue

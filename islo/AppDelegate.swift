@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var missingPermissionMenuItems: [NSMenuItem] = []
     private var cancellables = Set<AnyCancellable>()
     private var autoClearTimer: Timer?
+    private var hotKeyRetryTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // The app lives in the menu bar and notch without occupying the Dock.
@@ -107,6 +108,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Another app (ChatGPT, Raycast, Alfred) may hold the keys at launch and
+    /// let go later, so a taken shortcut is tried again every 15 seconds.
+    private func registerHotKey(_ hotKey: HotKey?) {
+        hotKeyRetryTimer?.invalidate()
+        hotKeyRetryTimer = nil
+        let registered = HotKeyManager.shared.register(hotKey)
+        settings.isHotKeyTaken = !registered
+        guard !registered, let hotKey else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, HotKeyManager.shared.register(hotKey) else { return }
+                self.settings.isHotKeyTaken = false
+                self.hotKeyRetryTimer?.invalidate()
+                self.hotKeyRetryTimer = nil
+            }
+        }
+        timer.tolerance = 3
+        hotKeyRetryTimer = timer
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         mediaManager?.stopMonitoring()
         commandEchoManager.stopMonitoring()
@@ -114,6 +135,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fileShelfManager.stopDragMonitoring()
         notificationMonitor.setEnabled(false)
         keepAwakeManager.setActive(false)
+        // A focus session cut short by quitting or an update still runs its
+        // end shortcut, so Do Not Disturb doesn't stay on.
+        // (Paused counts too; the countdown isn't kept across launches.)
+        focusTimerManager.reset()
         systemHUDInterceptor.setEnabled(false)
         // macOS's own thumbnail comes back while islo. isn't running.
         SystemScreenshotThumbnail.setHidden(false)
@@ -308,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(activationItem)
 
         let launchItem = menuItem(
-            title: localized("Mac Açılışında Başlat", "Launch at Login"),
+            title: localized("Mac Açılınca Başlat", "Launch at Login"),
             action: #selector(toggleLaunchAtLogin(_:))
         )
         launchAtLoginMenuItem = launchItem
@@ -377,21 +402,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .sink { enabled in PrivacyMonitor.shared.setEnabled(enabled) }
             .store(in: &cancellables)
 
+        // Both watch folders macOS guards (Desktop, Downloads), so they wait
+        // until the welcome guide is done instead of prompting over it.
         settings.$screenshotPreviewEnabled
+            .combineLatest(settings.$onboardingCompleted)
+            .map { $0 && $1 }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { enabled in ScreenshotMonitor.shared.setEnabled(enabled) }
             .store(in: &cancellables)
 
+        // macOS's own thumbnail only steps aside while islo. can see the
+        // screenshots folder and show its preview instead.
         settings.$screenshotPreviewEnabled
-            .combineLatest(settings.$hideSystemScreenshotThumbnail)
-            .map { $0 && $1 }
+            .combineLatest(settings.$hideSystemScreenshotThumbnail, settings.$onboardingCompleted, settings.$folderStates)
+            .map { enabled, hides, ready, folders in
+                enabled && hides && ready && folders[.screenshots] != .missing
+            }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { hides in SystemScreenshotThumbnail.setHidden(hides) }
             .store(in: &cancellables)
 
         settings.$downloadsEnabled
+            .combineLatest(settings.$onboardingCompleted)
+            .map { $0 && $1 }
             .removeDuplicates()
             .receive(on: RunLoop.main)
             .sink { enabled in DownloadMonitor.shared.setEnabled(enabled) }
@@ -420,8 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .combineLatest(settings.$toggleHotKey)
             .receive(on: RunLoop.main)
             .sink { [weak self] enabled, hotKey in
-                let registered = HotKeyManager.shared.register(enabled ? hotKey : nil)
-                self?.settings.isHotKeyTaken = !registered
+                self?.registerHotKey(enabled ? hotKey : nil)
             }
             .store(in: &cancellables)
 

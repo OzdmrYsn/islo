@@ -30,6 +30,10 @@
 	<string>islo. reads your calendar to show your next event in the notch and to alert you before a meeting.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>islo. reads your calendar to show your next event in the notch and to alert you before a meeting.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>islo. watches the folder your screenshots are saved to, so a new one opens in the notch.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>islo. watches your Downloads folder to show download progress and finished files in the notch.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSPrefersDisplaySafeAreaCompatibilityMode</key>

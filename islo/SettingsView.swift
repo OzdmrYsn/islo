@@ -700,6 +700,16 @@ struct SettingsView: View {
 
     // MARK: General
 
+    /// "0,15 sn" in Turkish, "0.15 s" in English.
+    private func secondsText(_ value: Double, digits: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: settings.language == .turkish ? "tr_TR" : "en_US")
+        formatter.minimumFractionDigits = digits
+        formatter.maximumFractionDigits = digits
+        let number = formatter.string(from: NSNumber(value: value)) ?? String(value)
+        return text("\(number) sn", "\(number) s")
+    }
+
     private var generalPage: some View {
         VStack(alignment: .leading, spacing: 20) {
             if settings.missingPermissionCount > 0 {
@@ -729,19 +739,29 @@ struct SettingsView: View {
                     ChipPicker(selection: $settings.activationMode, options: NotchActivationMode.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent, fillsWidth: true, onAccent: onAccent)
                 }
                 divider
+                stackedRow(text("Boştayken", "When idle"), subtitle: settings.notchIdleMode.subtitle(language: settings.language)) {
+                    ChipPicker(selection: $settings.notchIdleMode, options: NotchIdleMode.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent, fillsWidth: true, onAccent: onAccent)
+                }
+                if NSScreen.screens.contains(where: \.isBuiltIn) {
+                    divider
+                    stackedRow(text("Ekran", "Display"), subtitle: text("Harici bir ekran bağlıyken islo.'nun duracağı yer.", "Where islo. sits while an external display is connected.")) {
+                        ChipPicker(selection: $settings.notchDisplay, options: NotchDisplay.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent, fillsWidth: true, onAccent: onAccent)
+                    }
+                }
+                divider
                 row(text("Şarkı değişince göster", "Show when the song changes")) {
                     switchControl($settings.showOnTrackChange)
                 }
                 if settings.showOnTrackChange {
                     divider
-                    sliderRow(text("Gösterim süresi", "How long"), value: $settings.trackChangeDisplayDuration, range: 2...8, step: 0.5, valueText: String(format: text("%.1f sn", "%.1f s"), settings.trackChangeDisplayDuration))
+                    sliderRow(text("Gösterim süresi", "How long"), value: $settings.trackChangeDisplayDuration, range: 2...8, step: 0.5, valueText: secondsText(settings.trackChangeDisplayDuration, digits: 1))
                 }
                 divider
                 row(text("Tam ekranda gizle", "Hide in full screen"), subtitle: text("Oyun, film ve sunumların üstünde görünmez.", "Stays out of games, films and presentations.")) {
                     switchControl($settings.hideInFullScreen)
                 }
                 divider
-                sliderRow(text("Kapanma gecikmesi", "Collapse delay"), value: $settings.collapseDelay, range: 0.15...1.2, step: 0.05, valueText: String(format: text("%.2f sn", "%.2f s"), settings.collapseDelay))
+                sliderRow(text("Kapanma gecikmesi", "Collapse delay"), value: $settings.collapseDelay, range: 0.15...1.2, step: 0.05, valueText: secondsText(settings.collapseDelay, digits: 2))
             }
 
             hotKeyGroup
@@ -900,7 +920,7 @@ struct SettingsView: View {
             }
         case .agents:
             group {
-                row(text("İzinleri çentikten yanıtla", "Answer permissions in the notch"), subtitle: text("Kapalıyken yalnızca haber verir; yanıtı terminalde verirsin.", "Off: it only tells you; you answer in the terminal.")) {
+                row(text("İzin isteklerini çentikten yanıtla", "Answer permission requests in the notch"), subtitle: text("Kapalıyken yalnızca haber verir; yanıtı terminalde verirsin.", "Off: it only tells you; you answer in the terminal.")) {
                     switchControl($settings.agentsApproveInNotch)
                 }
             }
@@ -977,19 +997,27 @@ struct SettingsView: View {
     private var notificationAppsGroup: some View {
         group(
             text("Uygulamalar", "Apps"),
-            footer: settings.knownNotificationApps.isEmpty ? nil : text("Kapattığın uygulamaların bildirimlerini macOS kendisi gösterir.", "macOS shows notifications from the apps you switch off itself.")
+            footer: notificationApps.isEmpty ? nil : text("Kapattığın uygulamaların bildirimlerini macOS her zamanki gibi kendisi gösterir.", "Notifications from apps you switch off are shown by macOS as usual.")
         ) {
-            if settings.knownNotificationApps.isEmpty {
+            if notificationApps.isEmpty {
                 Text(text("Bildirim gönderen uygulamalar burada listelenir.", "Apps that send notifications show up here."))
                     .font(.system(size: 12))
                     .foregroundStyle(p.muted)
                     .frame(minHeight: 46)
             } else {
-                ForEach(Array(settings.knownNotificationApps.enumerated()), id: \.offset) { index, app in
+                ForEach(Array(notificationApps.enumerated()), id: \.offset) { index, app in
                     if index > 0 { divider }
                     notificationAppRow(app)
                 }
             }
+        }
+    }
+
+    /// Apps only: older versions also listed system banners by their title
+    /// ("Pil Azaldı"). One already switched off stays, so it can go back on.
+    private var notificationApps: [String] {
+        settings.knownNotificationApps.filter {
+            AppDirectory.bundleIdentifier(named: $0) != nil || settings.mutedNotificationApps.contains($0)
         }
     }
 
@@ -1031,11 +1059,7 @@ struct SettingsView: View {
            let icon = running.icon {
             return icon
         }
-        for folder in ["/Applications", "/System/Applications", "/Applications/Utilities", "/System/Applications/Utilities"] {
-            let path = "\(folder)/\(name).app"
-            if FileManager.default.fileExists(atPath: path) { return NSWorkspace.shared.icon(forFile: path) }
-        }
-        return nil
+        return AppDirectory.path(named: name).map { NSWorkspace.shared.icon(forFile: $0) }
     }
 
     private var vipGroup: some View {
@@ -1226,7 +1250,7 @@ struct SettingsView: View {
         case .shelf: text("Dosyaları çentiğe bırak, taşı ya da AirDrop'la.", "Drop files on the notch, move or AirDrop them.")
         case .clipboard: text("Son kopyaladığın metinler çentikte bir tık uzağında.", "The text you copied recently, one click away in the notch.")
         case .shortcuts: text("Seçtiğin kısayollar çentikte tek tıkla çalışır.", "Your picked shortcuts run in one click.")
-        case .keepAwake: text("Mac'in uykuya geçmesini istediğin kadar engeller.", "Keeps your Mac awake as long as you need.")
+        case .keepAwake: text("Ana sayfaya, Mac'i uyanık tutan bir düğme ekler.", "Adds a button to Home that keeps your Mac awake.")
         case .weather: text("Ana sayfada sıcaklık ve hava durumu.", "Temperature and conditions on Home.")
         case .lyrics: text("Şarkı kartında satır satır akan sözler.", "Lyrics that follow the song, line by line.")
         }
@@ -1261,7 +1285,7 @@ struct SettingsView: View {
         case .shortcuts:
             text("Kısayollar uygulamasından en fazla 7 kısayol seç; çentikte renkli kutucuklar olarak durur.", "Pick up to 7 shortcuts from the Shortcuts app; they sit in the notch as coloured tiles.")
         case .keepAwake:
-            text("Açtığında Mac, sen kapatana kadar uyumaz. Kapağı kapatırsan macOS Mac'i yine uyutur (şarja ve harici ekrana bağlıyken hariç) ve Wi-Fi o zaman kopar. Çentikten tek tıkla açıp kapatırsın.", "While it's on, your Mac won't sleep until you turn it off. Closing the lid still puts your Mac to sleep (unless it's plugged in with an external display), and the Wi-Fi drops then. Toggle it from the notch in one click.")
+            text("Bu anahtar düğmeyi gösterir; Mac'i uyanık tutan, çentiğin Ana sayfasındaki fincan düğmesidir. Ona bastığında Mac, sen yeniden basana kadar uyumaz. Kapağı kapatırsan macOS Mac'i yine uyutur (şarja ve harici ekrana bağlıyken hariç) ve Wi-Fi o zaman kopar.", "This switch shows the button; the cup button on the notch's Home is what keeps your Mac awake. Press it and your Mac won't sleep until you press it again. Closing the lid still puts your Mac to sleep (unless it's plugged in with an external display), and the Wi-Fi drops then.")
         case .weather:
             text("Veriler ücretsiz Open-Meteo'dan gelir; konum izni gerekmez. Şehir, Mac'in saat diliminden bulunur ya da yukarıdan seçilir.", "Data comes from the free Open-Meteo service with no location permission. The city comes from your Mac's time zone, or pick one above.")
         case .lyrics:

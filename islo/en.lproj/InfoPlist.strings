@@ -1,3 +1,5 @@
 "NSAppleEventsUsageDescription" = "islo. talks to Music, Spotify and YouTube Music in your browser to show the song that is playing and to run the media controls.";
 "NSCalendarsFullAccessUsageDescription" = "islo. reads your calendar to show your next event in the notch and to alert you before a meeting.";
 "NSCalendarsUsageDescription" = "islo. reads your calendar to show your next event in the notch and to alert you before a meeting.";
+"NSDesktopFolderUsageDescription" = "islo. watches the folder your screenshots are saved to, so a new one opens in the notch.";
+"NSDownloadsFolderUsageDescription" = "islo. watches your Downloads folder to show download progress and finished files in the notch.";

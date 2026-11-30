@@ -973,6 +973,47 @@ final class SystemBannerHider {
     }
 }
 
+/// Installed apps by the name macOS shows for them ("Takvim" for
+/// Calendar.app on a Turkish Mac). The folders are read once and kept.
+@MainActor
+enum AppDirectory {
+    private static var byName: [String: String]?
+
+    static func bundleIdentifier(named name: String) -> String? {
+        let running = NSWorkspace.shared.runningApplications.filter {
+            ($0.localizedName ?? "").withoutDirectionMarks == name
+        }
+        if let app = running.first(where: { $0.activationPolicy == .regular }) ?? running.first {
+            return app.bundleIdentifier
+        }
+        if byName == nil { byName = scan() }
+        return byName?[name]
+    }
+
+    /// The app's own file, for its icon.
+    static func path(named name: String) -> String? {
+        guard let identifier = bundleIdentifier(named: name) else { return nil }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)?.path
+    }
+
+    private static func scan() -> [String: String] {
+        let files = FileManager.default
+        var result: [String: String] = [:]
+        let folders = ["/Applications", "/Applications/Utilities", "/System/Applications",
+                       "/System/Applications/Utilities", NSHomeDirectory() + "/Applications"]
+        for folder in folders {
+            for item in (try? files.contentsOfDirectory(atPath: folder)) ?? [] where item.hasSuffix(".app") {
+                let path = (folder as NSString).appendingPathComponent(item)
+                guard let identifier = Bundle(path: path)?.bundleIdentifier else { continue }
+                let shown = (files.displayName(atPath: path) as NSString).deletingPathExtension
+                let file = (item as NSString).deletingPathExtension
+                for name in [shown, file] where result[name] == nil { result[name] = identifier }
+            }
+        }
+        return result
+    }
+}
+
 extension String {
     /// Without the invisible direction marks some apps put in their names
     /// (WhatsApp's is "\u{200E}WhatsApp").
@@ -1358,7 +1399,8 @@ final class NotificationMonitor: ObservableObject {
         guard !fresh.isEmpty, fresh.count <= 3 else { return }
 
         // Settings lists the apps that send notifications, muted ones too.
-        for name in Set(fresh.filter { !$0.title.isEmpty || !$0.body.isEmpty }.map(\.appName)) where !name.isEmpty {
+        for name in Set(fresh.filter { !$0.title.isEmpty || !$0.body.isEmpty }.map(\.appName))
+        where !name.isEmpty && AppDirectory.bundleIdentifier(named: name) != nil {
             AppSettings.shared.noteNotificationApp(name)
         }
         // The call banner is only ever a live request; a missed call gets
@@ -1592,17 +1634,7 @@ final class NotificationMonitor: ObservableObject {
     }
 
     private static func bundleIdentifier(forAppNamed name: String) -> String? {
-        let apps = NSWorkspace.shared.runningApplications.filter {
-            ($0.localizedName ?? "").withoutDirectionMarks == name
-        }
-        if let app = apps.first(where: { $0.activationPolicy == .regular }) ?? apps.first {
-            return app.bundleIdentifier
-        }
-        for folder in ["/Applications", "/System/Applications"] {
-            let url = URL(fileURLWithPath: "\(folder)/\(name).app")
-            if let identifier = Bundle(url: url)?.bundleIdentifier { return identifier }
-        }
-        return nil
+        AppDirectory.bundleIdentifier(named: name)
     }
 
     fileprivate struct RawBanner {
@@ -2225,7 +2257,9 @@ final class FocusTimerManager: ObservableObject {
 
     private func tick() {
         guard let targetDate else { return }
-        remainingSeconds = max(Int(ceil(targetDate.timeIntervalSinceNow)), 0)
+        // Published only when the second changes, not on every tick.
+        let remaining = max(Int(ceil(targetDate.timeIntervalSinceNow)), 0)
+        if remaining != remainingSeconds { remainingSeconds = remaining }
         guard remainingSeconds == 0 else { return }
         stopTimer()
         isRunning = false
