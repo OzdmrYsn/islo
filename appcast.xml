@@ -3,6 +3,56 @@
     <channel>
         <title>islo.</title>
         <item>
+            <title>2.6.4</title>
+            <description><![CDATA[
+<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
+<h3>Türkçe</h3>
+<p>islo. 2.6.4 ekran görüntüsünü ⌘C ile kopyalamayı getirir ve baştan sona bir cila turudur.</p>
+<h4>Yenilikler</h4>
+<ul>
+<li><b>⌘C ile kopyala:</b> Ekran görüntüsü önizlemesi açıkken hangi uygulamada olursan ol ⌘C ekran görüntüsünü kopyalar; hem görüntünün kendisi hem dosyası panoya gider.</li>
+<li><b>Ekran seçimi:</b> Harici bir ekran bağlıyken islo.'nun menü çubuğunun ekranında mı yoksa MacBook ekranında mı duracağını Ayarlar › Genel › Ekran'dan seçebilirsin.</li>
+<li><b>Boştayken:</b> Görünür Ada ile Gizli Mini arasındaki seçim artık Ayarlar › Genel'de.</li>
+</ul>
+<h4>Düzeltmeler</h4>
+<ul>
+<li><b>Arama çentikte kalır:</b> Çalan bir arama ya da yanıt bekleyen bir AirDrop, başka bir uyarının altında kalmaz.</li>
+<li><b>Ajanlar takılı kalmaz:</b> Esc ile durdurulan, uzun süre sessiz kalan ya da terminali kapanan bir oturum artık "çalışıyor" görünmez; bir saati geçen süreler saatli yazılır.</li>
+<li><b>İlk açılış sakin:</b> Masaüstü ve İndirilenler izni tanıtım bitene kadar sorulmaz ve macOS'un izin penceresi ne için istendiğini söyler.</li>
+<li><b>Zamanlayıcı:</b> Kapatınca arkada çalışmaz, çıkışta odak bitiş kestirmesini çalıştırır, sayaç dönerken mod değiştirilemez.</li>
+<li><b>Bildirim ayarları:</b> Uygulamalar listesinde yalnızca gerçek uygulamalar görünür; Takvim kapalıyken Takvim sekmesi de gizlenir; Bildirimler sekmesine açılınca bildirimler okunmuş sayılır.</li>
+<li><b>Kısayol tuşu:</b> ⌥Space açılışta başka bir uygulamadaysa islo. onu birkaç saniyede bir yeniden dener.</li>
+<li><b>Türkçe:</b> Yüzdeler her yerde "%64", büyük harfler noktalı ("PAZARTESİ"), ondalıklar virgüllü ("0,15 sn") ve her yerde "sen" diye hitap eder.</li>
+</ul>
+<p><i>Ekran görüntüsünü ⌘C ile kopyalamak için Erişilebilirlik izni gerekir; izin yoksa önizleme yine sürükle-bırak ve Kopyala düğmesiyle çalışır.</i></p>
+<h3>English</h3>
+<p>islo. 2.6.4 brings ⌘C for screenshots and a polish pass across the app.</p>
+<h4>New</h4>
+<ul>
+<li><b>Copy with ⌘C:</b> While the screenshot preview is up, ⌘C in any app copies the screenshot, both the image itself and its file.</li>
+<li><b>Choose the display:</b> With an external display connected, pick whether islo. sits on the menu bar display or on the MacBook's own, in Settings › General › Display.</li>
+<li><b>When idle:</b> The choice between Visible Island and Hidden Mini now lives in Settings › General.</li>
+</ul>
+<h4>Fixes</h4>
+<ul>
+<li><b>Calls stay in the notch:</b> A ringing call or an AirDrop waiting for an answer is no longer covered by another alert.</li>
+<li><b>Agents don't get stuck:</b> A session stopped with Esc, quiet for a long time or whose terminal closed no longer shows as working; times past an hour show hours.</li>
+<li><b>A calm first launch:</b> Desktop and Downloads access isn't asked for until the welcome guide is done, and macOS's prompt says what it's for.</li>
+<li><b>Timer:</b> It stops when switched off, runs the focus-end shortcut when islo. quits, and its mode can't be switched mid-countdown.</li>
+<li><b>Notification settings:</b> The app list shows only real apps; the Calendar tab hides while Calendar is off; opening onto the Notifications tab marks them read.</li>
+<li><b>Shortcut:</b> If another app holds ⌥Space at launch, islo. keeps trying it every few seconds.</li>
+<li><b>Turkish:</b> Percentages read "%64" everywhere, capitals keep their dots, decimals use commas, and the app addresses you the same way throughout.</li>
+</ul>
+<p><i>Copying a screenshot with ⌘C needs Accessibility access; without it, the preview still works with drag and drop and its Copy button.</i></p>
+]]></description>
+            <pubDate>Mon, 30 Nov 2026 13:24:19 +0300</pubDate>
+            <link>https://github.com/OzdmrYsn/islo</link>
+            <sparkle:version>35</sparkle:version>
+            <sparkle:shortVersionString>2.6.4</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.4/islo-2.6.4.zip" length="7801714" type="application/octet-stream" sparkle:edSignature="tbS3EFZFWltytWN2CAFkgGvt1nX5wHlFcEtyQ5DJOJK5tykjFbKMKYbwINCT53eNTEgZigpc1+euuyquGGRgAg=="/>
+        </item>
+        <item>
             <title>2.6.3</title>
             <description><![CDATA[
 <style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
@@ -71,42 +121,6 @@
             <sparkle:shortVersionString>2.6.2</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.2/islo-2.6.2.zip" length="7704870" type="application/octet-stream" sparkle:edSignature="3jCA43nmUOnmL14VR6slvwoMASjyVHCjsiNrmQ5Td4XWnz5dF08tnodI1ve2Xp7CkEGF8hEgUkzwcyK0B3qRCw=="/>
-        </item>
-        <item>
-            <title>2.6.1</title>
-            <description><![CDATA[
-<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
-<h3>Türkçe</h3>
-<p>islo. 2.6.1 ile YouTube Music de çentikte.</p>
-<h4>Yenilikler</h4>
-<ul>
-<li><b>YouTube Music:</b> Tarayıcıda ya da kendi uygulamasında çalan parça çentikte görünür: ad, sanatçı, kapak ve ilerleme. Oynat/duraklat, önceki/sonraki ve ileri sarma çentikten çalışır. Chrome, Brave, Edge, Opera, Vivaldi, Arc ve Safari desteklenir; ilk seferde macOS tarayıcı için bir kez izin sorar.</li>
-</ul>
-<h4>İyileştirmeler</h4>
-<ul>
-<li>Bildirim, ses ve parça değişimi gösterimlerinin etrafındaki beyaz ışık kaldırıldı; çentik düz siyah kalıyor.</li>
-<li>Bir şey çalmıyorken çıkan "Music veya Spotify'ı açın" yazısı kaldırıldı.</li>
-</ul>
-<p><i>YouTube Music'te karıştır ve tekrarla çentikten değiştirilemez. Kapak, parça adından arandığı için her parçada bulunmayabilir.</i></p>
-<h3>English</h3>
-<p>islo. 2.6.1 brings YouTube Music to the notch.</p>
-<h4>New</h4>
-<ul>
-<li><b>YouTube Music:</b> A song playing in your browser or in its own app shows in the notch: title, artist, cover and progress. Play/pause, previous/next and seeking work from the notch. Chrome, Brave, Edge, Opera, Vivaldi, Arc and Safari are supported; macOS asks once for permission for the browser.</li>
-</ul>
-<h4>Improvements</h4>
-<ul>
-<li>The white light around notification, volume and track-change displays is gone; the notch stays plain black.</li>
-<li>The "Open Music or Spotify" line shown when nothing is playing is gone.</li>
-</ul>
-<p><i>Shuffle and repeat can't be changed from the notch for YouTube Music. The cover is looked up by song name, so some songs won't have one.</i></p>
-]]></description>
-            <pubDate>Thu, 12 Nov 2026 16:46:29 +0300</pubDate>
-            <link>https://github.com/OzdmrYsn/islo</link>
-            <sparkle:version>32</sparkle:version>
-            <sparkle:shortVersionString>2.6.1</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.1/islo-2.6.1.zip" length="7432989" type="application/octet-stream" sparkle:edSignature="rnyQ+Mcft04Q4OXXuc9x4Nq9FVzQb99czQT9LPmkEY0cSw8zO6vknnA9EmhoXqxJggIzfcl3P+IxvzxNzlqRAg=="/>
         </item>
     </channel>
 </rss>
