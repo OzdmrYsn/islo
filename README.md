@@ -44,7 +44,7 @@
 - **Now playing:** Music, Spotify and YouTube Music in your browser, with artwork, synced lyrics and audio-output switching.
 - **AI coding agents:** see running Claude Code and Codex sessions, get told when they finish, and approve or deny their permission requests from the notch.
 - **Your day:** the next calendar event with a Join button, weather with rain alerts, and a timer with Pomodoro.
-- **Calls:** answer or decline calls from your iPhone in the notch.
+- **Calls:** answer or decline calls from your iPhone or WhatsApp in the notch.
 - **Quick tools:** a file shelf with AirDrop, clipboard history, screenshot previews, download progress and Keep Awake.
 - **Native:** SwiftUI + AppKit, no Dock icon, signed automatic updates through Sparkle. macOS 13 or later, Apple Silicon and Intel.
 
@@ -77,7 +77,7 @@ islo., medya kontrollerini ve günlük araçları MacBook'un kamera çentiğiyle
 - Medya, tarih, saat, Takvim, Zamanlayıcı ve Pil kısayollarını birleştiren Genel panel
 - Music, Spotify ve tarayıcıdaki YouTube Music için parça, sanatçı ve kapak bilgileri
 - Oynat/duraklat, önceki/sonraki, karışık çal, tekrar, ilerleme ve sistem sesi kontrolleri
-- Üzerine gelme, tıklama veya çentiğin orta etkin alanıyla seçilebilir açılma davranışı
+- Üzerine gelince ya da tıklanınca açılma seçeneği
 - Şarkı değiştiğinde süreli gösterim ve tam ekran uygulamalarda isteğe bağlı gizleme
 - Albüm kapağı veya kaynak rozetinden çalan parçayı Music/Spotify'da açma
 - 10 tema rengi ve hem çentiğe hem ayarlar penceresine sinen ton seçimi
@@ -95,7 +95,7 @@ islo., medya kontrollerini ve günlük araçları MacBook'un kamera çentiğiyle
 - Kapalı çentikte indirme ilerlemesi (Safari, Chrome, AirDrop) ve Aç/Göster
 - Kısayollar sekmesi ve Pomodoro odak başlangıç/bitiş otomasyonları
 - Bildirimler için uygulama kuralları ve altın renkli VIP kişiler
-- iPhone'dan gelen aramayı çentikten yanıtlama ya da reddetme; arama sürerken süre, sessize alma ve kapatma
+- iPhone'dan ya da WhatsApp'tan gelen aramayı çentikten yanıtlama ya da reddetme; arama sürerken süre, sessize alma ve kapatma
 - Bir saat içinde başlayacak yağmur için uyarı ve saatlik hava tahmini
 - Bildirimleri, Dosya Rafı'nı ve Pano'yu belli bir süre sonra otomatik temizleme (her sekmenin saat düğmesinden)
 - Eksik izinleri gösteren ve tek tıkla onaran İzinler sayfası
@@ -129,7 +129,7 @@ islo. is a SwiftUI + AppKit app that blends media controls and everyday utilitie
 - A General dashboard combining media, date, time, Calendar, Timer, and Battery shortcuts
 - Track, artist, and artwork from Music, Spotify, and YouTube Music in your browser
 - Play/pause, previous/next, shuffle, repeat, progress, and system-volume controls
-- Selectable hover, click, or center-zone opening behavior
+- Opens on hover or on click, as you choose
 - Timed track-change previews and optional hiding over full-screen apps
 - Open the current track in Music or Spotify from its artwork or source badge
 - Ten theme colours and a tone that tints both the notch and the Settings window
@@ -147,7 +147,7 @@ islo. is a SwiftUI + AppKit app that blends media controls and everyday utilitie
 - Download progress in the closed notch (Safari, Chrome, AirDrop) with Open/Show
 - A Shortcuts tab and Pomodoro focus start/end automations
 - App rules for notifications and VIP people shown in gold
-- Answer or decline a call from your iPhone in the notch; call length, mute and hang up while it lasts
+- Answer or decline a call from your iPhone or WhatsApp in the notch; call length, mute and hang up while it lasts
 - An alert for rain starting within the hour, and an hourly forecast
 - Notifications, File Shelf and Clipboard that clear themselves after a set time (from each tab's clock)
 - A Permissions page that shows missing permissions and repairs them in one click
