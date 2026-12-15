@@ -94,6 +94,10 @@ final class AgentHub: ObservableObject {
     var onEvent: ((AgentEvent) -> Void)?
     /// Off: requests go straight back to the terminal's own prompt.
     var answersPermissions = true
+    /// False while islo. is hidden (over a full-screen app): nothing could
+    /// be answered in the notch, so the terminal asks at once instead of
+    /// after the agent's wait runs out.
+    var isNotchVisible = true
 
     private var server: AgentSocketServer?
     private var responders: [String: AgentResponder] = [:]
@@ -227,7 +231,7 @@ final class AgentHub: ObservableObject {
             markWaiting(sessionID, note: Self.oneLine(payload["message"] as? String ?? ""))
         case "PermissionRequest":
             let tool = payload["tool_name"] as? String ?? ""
-            guard answersPermissions, !Self.terminalOnlyTools.contains(tool) else {
+            guard answersPermissions, isNotchVisible, !Self.terminalOnlyTools.contains(tool) else {
                 responder.finish(nil)
                 markWaiting(sessionID, note: tool)
                 return
@@ -783,14 +787,19 @@ enum AgentIntegration {
     }
 
     private static func write(_ root: [String: Any], source: AgentSource) throws {
-        let url = file(source), fileManager = FileManager.default
+        // A settings file kept elsewhere (dotfiles linked in by stow or
+        // chezmoi) is written where it really lives, so the link survives.
+        let url = file(source).resolvingSymlinksInPath(), fileManager = FileManager.default
         // The first change keeps the file as it was beside it.
         let backup = url.deletingLastPathComponent().appendingPathComponent(url.lastPathComponent + ".islo-yedek")
         if fileManager.fileExists(atPath: url.path), !fileManager.fileExists(atPath: backup.path) {
             try? fileManager.copyItem(at: url, to: backup)
         }
+        let permissions = (try? fileManager.attributesOfItem(atPath: url.path))?[.posixPermissions]
         let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try data.write(to: url, options: .atomic)
+        // The atomic write makes a new file; it keeps the old one's access.
+        if let permissions { try? fileManager.setAttributes([.posixPermissions: permissions], ofItemAtPath: url.path) }
     }
 
     /// Every hook group that isn't islo.'s, untouched.

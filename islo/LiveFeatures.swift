@@ -416,7 +416,10 @@ final class AudioDeviceManager: ObservableObject {
         reload()
         guard currentOutputID != handledOutputID else { return }
         handledOutputID = currentOutputID
-        guard let device = currentOutput, device.isBluetooth else { return }
+        // The battery read runs system_profiler (a second or more of CPU);
+        // only worth it when the headphones HUD will show it.
+        guard let device = currentOutput, device.isBluetooth,
+              AppSettings.shared.devicesHUDEnabled else { return }
         announceHeadphones(device)
     }
 
@@ -784,6 +787,11 @@ enum LyricsState: Equatable {
     case notFound
     /// LRCLIB was busy or unreachable; islo. tries again by itself.
     case unavailable
+    /// No internet connection; tried again by itself too.
+    case offline
+    /// Still unreachable after the retries; opening the lyrics again or the
+    /// next song tries anew.
+    case failed
 }
 
 /// Lyrics from LRCLIB, a free lyrics database. Only the track's title,
@@ -810,7 +818,7 @@ final class LyricsManager: ObservableObject {
         let key = Self.cacheKey(title: title, artist: artist)
         // Same song: nothing to do, unless LRCLIB was busy (asking again by
         // hand, e.g. with the lyrics button, shouldn't have to wait).
-        guard key != trackKey || state == .unavailable else { return }
+        guard key != trackKey || [.unavailable, .offline, .failed].contains(state) else { return }
         trackKey = key
         retries = 0
         task?.cancel()
@@ -838,15 +846,19 @@ final class LyricsManager: ObservableObject {
                 LyricsDiskCache.write(result, for: key)
             case .notFound:
                 self.cache[key] = result
-            case .unavailable:
-                // Try again in a while, as long as this song is still on.
-                guard self.retries < Self.maxRetries else { return }
+            case .unavailable, .offline:
+                // Try again in a while, as long as this song is still on;
+                // after that it says so instead of "trying again" for good.
+                guard self.retries < Self.maxRetries else {
+                    self.state = .failed
+                    return
+                }
                 self.retries += 1
                 try? await Task.sleep(nanoseconds: UInt64(Self.retryDelay * 1_000_000_000))
                 guard !Task.isCancelled, self.trackKey == key else { return }
                 self.state = .loading
                 self.fetch(key: key, title: title, artist: artist, album: album, duration: duration)
-            case .idle, .loading:
+            case .idle, .loading, .failed:
                 break
             }
         }
@@ -927,6 +939,7 @@ enum LyricsSource {
         case found([Record])
         case empty
         case unavailable
+        case offline
     }
 
     static func find(title: String, artist: String, album: String, duration: TimeInterval) async -> LyricsState {
@@ -951,6 +964,9 @@ enum LyricsSource {
         var wasUnavailable = false
         for attempt in attempts {
             switch await request(path: attempt.path, items: attempt.items) {
+            case .offline:
+                // Every other attempt would fail the same way.
+                return .offline
             case .unavailable:
                 wasUnavailable = true
             case .empty:
@@ -1062,6 +1078,8 @@ enum LyricsSource {
                 try await Task.sleep(nanoseconds: UInt64(min(hinted ?? waits[attempt], 5) * 1_000_000_000))
             } catch is CancellationError {
                 return .unavailable
+            } catch let error as URLError where [.notConnectedToInternet, .networkConnectionLost, .dataNotAllowed].contains(error.code) {
+                return .offline
             } catch {
                 guard attempt < waits.count else { return .unavailable }
                 try? await Task.sleep(nanoseconds: UInt64(waits[attempt] * 1_000_000_000))
@@ -1141,6 +1159,13 @@ struct WeatherSnapshot: Equatable {
     var hourly: [HourlyForecast] = []
     /// Rain starting within the hour, when it isn't raining yet.
     var rain: RainOutlook?
+
+    /// The hourly forecast from the current hour on, even when the last
+    /// fetch is a few hours old (after sleep, offline).
+    var upcomingHours: [HourlyForecast] {
+        let hourAgo = Date().addingTimeInterval(-3_600)
+        return hourly.filter { $0.date > hourAgo }
+    }
 }
 
 struct HourlyForecast: Equatable, Identifiable {
@@ -1181,6 +1206,7 @@ final class WeatherManager: ObservableObject {
     private var chosenLocation: WeatherLocation?
     private var automaticLocation: WeatherLocation?
     private var timer: Timer?
+    private var failedAttempts = 0
     private var wakeObserver: NSObjectProtocol?
     private var task: Task<Void, Never>?
 
@@ -1202,7 +1228,11 @@ final class WeatherManager: ObservableObject {
                 wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
                     forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
                 ) { _ in
-                    Task { @MainActor in WeatherManager.shared.refresh() }
+                    // Wi-Fi takes a few seconds to come back after sleep.
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        WeatherManager.shared.refresh()
+                    }
                 }
             } else {
                 timer?.invalidate()
@@ -1231,9 +1261,18 @@ final class WeatherManager: ObservableObject {
                 location = await Self.timeZoneLocation()
                 self.automaticLocation = location
             }
-            guard let location, !Task.isCancelled,
-                  let snapshot = await Self.forecast(for: location, fahrenheit: fahrenheit),
-                  !Task.isCancelled else { return }
+            guard let location, !Task.isCancelled else { return }
+            guard let snapshot = await Self.forecast(for: location, fahrenheit: fahrenheit) else {
+                // Offline or a busy server: try again soon, not in 15 minutes.
+                guard !Task.isCancelled, self.failedAttempts < 4 else { return }
+                self.failedAttempts += 1
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                guard !Task.isCancelled else { return }
+                self.refresh()
+                return
+            }
+            guard !Task.isCancelled else { return }
+            self.failedAttempts = 0
             self.snapshot = snapshot
             self.considerRainAlert(snapshot.rain)
         }

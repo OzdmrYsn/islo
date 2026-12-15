@@ -738,10 +738,7 @@ struct SettingsView: View {
                 stackedRow(text("Açılma", "Opens"), subtitle: settings.activationMode.subtitle(language: settings.language)) {
                     ChipPicker(selection: $settings.activationMode, options: NotchActivationMode.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent, fillsWidth: true, onAccent: onAccent)
                 }
-                divider
-                stackedRow(text("Boştayken", "When idle"), subtitle: settings.notchIdleMode.subtitle(language: settings.language)) {
-                    ChipPicker(selection: $settings.notchIdleMode, options: NotchIdleMode.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent, fillsWidth: true, onAccent: onAccent)
-                }
+
                 if NSScreen.screens.contains(where: \.isBuiltIn) {
                     divider
                     stackedRow(text("Ekran", "Display"), subtitle: text("Harici bir ekran bağlıyken islo.'nun duracağı yer.", "Where islo. sits while an external display is connected.")) {
@@ -1324,7 +1321,7 @@ struct SettingsView: View {
     }
 
     private var permissionSummary: some View {
-        let missing = settings.missingPermissionCount
+        let missing = settings.missingPermissionCountOnPage
         // Calendar is on but macOS hasn't asked yet: not broken, just waiting.
         let isCalendarWaiting = missing == 0 && settings.calendarEnabled && calendarManager.authorization == .notAsked
         let title = missing > 0

@@ -51,6 +51,11 @@ extension Notification.Name {
         "islo.collapse"
     )
 
+    /// Posted once the open notch has closed again, however it closed.
+    static let isloDidCollapse = Notification.Name(
+        "islo.didCollapse"
+    )
+
     static let isloToggle = Notification.Name(
         "islo.toggle"
     )

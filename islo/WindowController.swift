@@ -96,6 +96,16 @@ final class FloatingNotchWindowController: NSWindowController {
             }
             .store(in: &cancellables)
 
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(summonRequested), name: .isloToggle, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(summonRequested), name: .isloExpand, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(notchDidCollapse), name: .isloDidCollapse, object: nil
+        )
+
         settings.$notchDisplay
             .dropFirst()
             .removeDuplicates()
@@ -288,10 +298,33 @@ final class FloatingNotchWindowController: NSWindowController {
         }
     }
 
+    /// The shortcut or "Show islo." brings the notch out over a full-screen
+    /// app; it stays until it closes again.
+    private var isSummoned = false
+    private var isHiddenForFullScreen = false
+
+    @objc
+    private func summonRequested(_ notification: Notification) {
+        guard isHiddenForFullScreen, let window else { return }
+        isSummoned = true
+        isHiddenForFullScreen = false
+        window.orderFrontRegardless()
+        notificationMonitor.setNotchVisible(true)
+        onVisibilityChange?(true)
+    }
+
+    @objc
+    private func notchDidCollapse(_ notification: Notification) {
+        guard isSummoned else { return }
+        isSummoned = false
+        scheduleVisibilityRefresh()
+    }
+
     private func refreshVisibility() {
         guard let window else { return }
 
-        if settings.hideInFullScreen, frontmostAppOccupiesEntireScreen {
+        if settings.hideInFullScreen, !isSummoned, fullScreenCoversNotch {
+            isHiddenForFullScreen = true
             NotificationCenter.default.post(
                 name: .isloCollapse,
                 object: nil
@@ -300,33 +333,40 @@ final class FloatingNotchWindowController: NSWindowController {
             notificationMonitor.setNotchVisible(false)
             onVisibilityChange?(false)
         } else {
+            isHiddenForFullScreen = false
             window.orderFrontRegardless()
             notificationMonitor.setNotchVisible(true)
             onVisibilityChange?(true)
         }
     }
 
-    private var frontmostAppOccupiesEntireScreen: Bool {
-        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
-              frontmostApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier,
-              let screen = preferredScreen,
+    /// The notch's display shows a full-screen app: a full-screen Space on
+    /// that display (whichever app is in front, so clicking onto another
+    /// display doesn't bring the notch back over a film), or the frontmost
+    /// app's window covering it.
+    private var fullScreenCoversNotch: Bool {
+        guard let screen = preferredScreen,
               let screenNumber = screen.deviceDescription[
                 NSDeviceDescriptionKey("NSScreenNumber")
               ] as? NSNumber else {
             return false
         }
+        let displayID = CGDirectDisplayID(screenNumber.uint32Value)
 
-        let displayBounds = CGDisplayBounds(
-            CGDirectDisplayID(screenNumber.uint32Value)
-        )
-        let targetPID = frontmostApplication.processIdentifier
-
-        if let spaceResult = FullScreenSpaceDetector.isFullScreenSpace(
-            processIdentifier: targetPID,
-            displayID: CGDirectDisplayID(screenNumber.uint32Value)
-        ) {
+        // The Spaces answer settles it when macOS gives one; window geometry
+        // is the fallback (and covers games that fill the screen without a
+        // Space of their own only then).
+        if let spaceResult = FullScreenSpaceDetector.isFullScreenSpace(processIdentifier: nil, displayID: displayID) {
             return spaceResult
         }
+
+        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
+              frontmostApplication.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            return false
+        }
+
+        let displayBounds = CGDisplayBounds(displayID)
+        let targetPID = frontmostApplication.processIdentifier
 
         let options: CGWindowListOption = [
             .optionOnScreenOnly,
@@ -370,8 +410,9 @@ private enum FullScreenSpaceDetector {
         UInt32
     ) -> Unmanaged<CFArray>
 
+    /// With no process, any app's full-screen Space counts.
     static func isFullScreenSpace(
-        processIdentifier: pid_t,
+        processIdentifier: pid_t?,
         displayID: CGDirectDisplayID
     ) -> Bool? {
         guard let handle = dlopen(nil, RTLD_LAZY),
@@ -419,7 +460,7 @@ private enum FullScreenSpaceDetector {
 
         let type = (currentSpace["type"] as? NSNumber)?.intValue
         let ownerPID = (currentSpace["pid"] as? NSNumber)?.int32Value
-        return type == 4 && ownerPID == processIdentifier
+        return type == 4 && (processIdentifier == nil || ownerPID == processIdentifier)
     }
 }
 

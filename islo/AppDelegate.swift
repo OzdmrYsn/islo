@@ -60,6 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notchWindowController = windowController
         windowController.onVisibilityChange = { [weak self] visible in
             self?.systemHUDInterceptor.isNotchVisible = visible
+            AgentHub.shared.isNotchVisible = visible
         }
 
         windowController.showWindow(nil)
@@ -718,6 +719,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             focusTimerManager.reset()
         case "keep-awake":
             keepAwakeManager.toggle()
+        case let command where command.hasPrefix("shelf-add:"):
+            fileShelfManager.add(URL(fileURLWithPath: String(command.dropFirst("shelf-add:".count))))
         case let command where command.hasPrefix("agent-home:"):
             AgentIntegration.homeOverride = URL(fileURLWithPath: String(command.dropFirst("agent-home:".count)))
         case let command where command.hasPrefix("agent-connect:"):

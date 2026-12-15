@@ -430,6 +430,11 @@ enum SystemAudioOutput {
         return channelElements.contains { isSettable(device, volumeAddress($0)) }
     }
 
+    static var canMute: Bool {
+        guard let device = defaultDevice() else { return false }
+        return isSettable(device, muteAddress)
+    }
+
     static func isMuted() -> Bool? {
         guard let device = defaultDevice() else { return nil }
         var address = muteAddress
@@ -667,8 +672,12 @@ final class SystemHUDInterceptor {
 
     private func canHandle(_ key: HUDKey) -> Bool {
         switch key {
-        case .soundUp, .soundDown, .mute:
+        case .soundUp, .soundDown:
             return SystemAudioOutput.canSetVolume
+        // Some USB and HDMI outputs have a volume but no mute islo. can set;
+        // macOS handles the key there instead of islo. showing "muted".
+        case .mute:
+            return SystemAudioOutput.canMute
         case .brightnessUp, .brightnessDown:
             return BuiltInDisplayBrightness.brightness() != nil
         }
@@ -690,7 +699,7 @@ final class SystemHUDInterceptor {
 
         case .mute:
             let muted = !(SystemAudioOutput.isMuted() ?? false)
-            SystemAudioOutput.setMuted(muted)
+            guard SystemAudioOutput.setMuted(muted) else { return }
             report(onVolume, value: muted ? 0 : SystemAudioOutput.volume() ?? 0)
 
         case .brightnessUp, .brightnessDown:
@@ -765,9 +774,23 @@ final class ClipboardHistoryManager: ObservableObject {
         }
     }
 
+    /// The entry just copied back from the history, for a moment, so its
+    /// button can say so.
+    @Published private(set) var justCopied: UUID?
+
     func copy(_ entry: ClipboardEntry) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(entry.text, forType: .string)
+        // islo.'s own copy is no new entry: the old one moves to the top as
+        // it was, with the app it first came from.
+        lastChangeCount = NSPasteboard.general.changeCount
+        if let index = entries.firstIndex(where: { $0.id == entry.id }), index > 0 {
+            entries.insert(entries.remove(at: index), at: 0)
+        }
+        justCopied = entry.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+            if self?.justCopied == entry.id { self?.justCopied = nil }
+        }
     }
 
     func remove(_ entry: ClipboardEntry) {
@@ -1075,10 +1098,13 @@ struct CapturedNotification: Identifiable, Equatable {
 
     var isCallBanner: Bool { bannerIdentifier == Self.callBannerIdentifier }
 
+    /// A call ringing or running in WhatsApp's own window.
+    var isWhatsAppCall: Bool { bannerIdentifier == WhatsAppCall.requestIdentifier }
+
     var requestKind: RequestKind {
         let name = appName.lowercased()
         if name.contains("airdrop") { return .airDrop }
-        if isCallBanner || ["facetime", "telefon", "phone"].contains(name) { return .call }
+        if isCallBanner || isWhatsAppCall || ["facetime", "telefon", "phone"].contains(name) { return .call }
         return .other
     }
 
@@ -1143,10 +1169,215 @@ final class NotificationMonitor: ObservableObject {
     /// new state and comes back to the notch.
     private var releasedRequests: [String: [NotificationAction]] = [:]
     private var pressed: (identifier: String, actions: [NotificationAction], action: NotificationAction, at: Date)? {
-        didSet {
-            let role = pressed?.action.role
-            if pendingRole != role { pendingRole = role }
+        didSet { updatePendingRole() }
+    }
+
+    private func updatePendingRole() {
+        let role = pressed?.action.role ?? (isWhatsAppConnecting ? .accept : nil)
+        if pendingRole != role { pendingRole = role }
+    }
+
+    // MARK: WhatsApp calls
+
+    /// What islo. keeps about the WhatsApp call on screen.
+    private struct WhatsAppState {
+        let since = Date()
+        var caller = ""
+        var detail = ""
+        /// The microphone button's label while unmuted; another label
+        /// means muted, whatever the language.
+        var micReference: String?
+        var isVideo = false
+        var connectedAt: Date?
+        var acceptPressedAt: Date?
+        /// Where the ringing window was before islo. moved it away.
+        var ringingOrigin: CGPoint?
+        /// The window is WhatsApp's again (given back, a video call, or a
+        /// press that didn't land): islo. stops moving it.
+        var windowReleased = false
+        /// Given back to WhatsApp while ringing: off the notch until the
+        /// call moves on (answered in WhatsApp's window).
+        var releasedWhileRinging = false
+        var phase: WhatsAppCall.Scan.Phase = .ringing
+    }
+
+    private var whatsAppState: WhatsAppState?
+    /// The WhatsApp call as the notch shows it.
+    private var whatsAppCall: CapturedNotification?
+    /// The request from a Notification Center banner (an iPhone call, an
+    /// AirDrop), before a WhatsApp call is considered.
+    private var bannerRequest: CapturedNotification?
+    private let whatsAppQueue = DispatchQueue(label: "islo.whatsapp-call", qos: .userInitiated)
+    private var isScanningWhatsApp = false
+
+    private var isWhatsAppConnecting: Bool {
+        guard let state = whatsAppState else { return false }
+        return state.acceptPressedAt != nil && state.phase != .ongoing
+    }
+
+    private var whatsAppProcess: pid_t? {
+        NSWorkspace.shared.runningApplications
+            .first { $0.bundleIdentifier == WhatsAppCall.bundleIdentifier }?
+            .processIdentifier
+    }
+
+    private func publishLiveRequest() {
+        let next = bannerRequest ?? whatsAppCall
+        if liveRequest != next { liveRequest = next }
+        updatePendingRole()
+    }
+
+    /// Looks at WhatsApp's windows for a call, off the main thread.
+    private func scanWhatsApp() {
+        guard timer != nil, !isScanningWhatsApp, let pid = whatsAppProcess else {
+            if whatsAppProcess == nil, whatsAppState != nil { followWhatsApp(nil, pid: 0) }
+            return
         }
+        isScanningWhatsApp = true
+        whatsAppQueue.async { [weak self] in
+            let scan = WhatsAppCall.scan(processIdentifier: pid)
+            Task { @MainActor in
+                guard let self else { return }
+                self.isScanningWhatsApp = false
+                self.followWhatsApp(scan, pid: pid)
+            }
+        }
+    }
+
+    private func followWhatsApp(_ scan: WhatsAppCall.Scan?, pid: pid_t) {
+        guard let scan, !mutedApps.contains("WhatsApp") else {
+            if let state = whatsAppState {
+                notificationLog.notice("WhatsApp call window gone (\(String(describing: state.phase), privacy: .public))")
+                whatsAppState = nil
+                whatsAppCall = nil
+                publishLiveRequest()
+            }
+            return
+        }
+        var state = whatsAppState ?? WhatsAppState()
+        if whatsAppState == nil { notificationLog.notice("WhatsApp call window appeared (\(String(describing: scan.phase), privacy: .public))") }
+        if scan.phase == .ringing {
+            if !scan.caller.isEmpty { state.caller = scan.caller }
+            if !scan.detail.isEmpty { state.detail = scan.detail }
+            state.isVideo = ["görüntülü", "video"].contains { state.detail.lowercased().contains($0) }
+            if state.micReference == nil { state.micReference = scan.micLabel }
+        }
+        if state.phase != scan.phase {
+            notificationLog.notice("WhatsApp call: \(String(describing: state.phase), privacy: .public) → \(String(describing: scan.phase), privacy: .public)")
+            // Answered in WhatsApp's own window after being given back.
+            if scan.phase != .ringing { state.releasedWhileRinging = false }
+        }
+        state.phase = scan.phase
+        if scan.phase == .ongoing, state.connectedAt == nil {
+            state.connectedAt = Date()
+            state.acceptPressedAt = nil
+            // A video call needs its window to be seen.
+            if state.isVideo { state.windowReleased = true }
+        }
+        // Answer pressed but still ringing: the press didn't land, so the
+        // window comes back for the user to answer there.
+        if let pressedAt = state.acceptPressedAt, scan.phase == .ringing, Date().timeIntervalSince(pressedAt) > 4 {
+            notificationLog.notice("WhatsApp answer didn't take; its window is shown")
+            state.acceptPressedAt = nil
+            state.windowReleased = true
+        }
+        if state.ringingOrigin == nil, scan.phase == .ringing, scan.frame.minX < offscreenX - 1 {
+            state.ringingOrigin = scan.frame.origin
+        }
+        whatsAppState = state
+
+        // Keep WhatsApp's window out of sight while the notch stands in for it.
+        let hides = hidesSystemBanners && isNotchVisible && !state.windowReleased && !state.releasedWhileRinging
+        let isAway = scan.frame.minX >= offscreenX - 1
+        if hides, !isAway {
+            let target = CGPoint(x: offscreenX, y: scan.frame.minY)
+            whatsAppQueue.async { WhatsAppCall.move(processIdentifier: pid, to: target) }
+        } else if !hides, isAway {
+            let target = restoreOrigin(for: scan, state: state)
+            whatsAppQueue.async { WhatsAppCall.move(processIdentifier: pid, to: target) }
+        }
+
+        let language = AppSettings.shared.language
+        func text(_ turkish: String, _ english: String) -> String { language.value(turkish: turkish, english: english) }
+        let actions: [NotificationAction]
+        switch scan.phase {
+        case .ringing, .connecting:
+            actions = [
+                NotificationAction(title: text("Reddet", "Decline"), actionName: "whatsapp.decline"),
+                NotificationAction(title: text("Yanıtla", "Answer"), actionName: "whatsapp.accept")
+            ]
+        case .ongoing:
+            let isMuted = state.micReference != nil && scan.micLabel != nil && scan.micLabel != state.micReference
+            actions = [
+                NotificationAction(title: isMuted ? text("Sesi aç", "Unmute") : text("Sessize al", "Mute"), actionName: "whatsapp.mute"),
+                NotificationAction(title: text("Bitir", "End"), actionName: "whatsapp.end")
+            ]
+        }
+        // After hanging up, WhatsApp's window stays a moment without its
+        // buttons; that is the call ending, not a new one ringing.
+        let isEnding = scan.phase == .connecting && state.connectedAt != nil
+        whatsAppCall = state.releasedWhileRinging || isEnding ? nil : CapturedNotification(
+            id: "whatsapp-call",
+            appName: "WhatsApp",
+            bundleIdentifier: WhatsAppCall.bundleIdentifier,
+            title: state.caller.isEmpty ? "WhatsApp" : state.caller,
+            subtitle: scan.phase == .ongoing ? "" : (state.detail.isEmpty ? text("WhatsApp araması", "WhatsApp call") : state.detail),
+            body: "",
+            date: state.connectedAt ?? state.since,
+            bannerIdentifier: WhatsAppCall.requestIdentifier,
+            actions: actions
+        )
+        publishLiveRequest()
+
+        // While it rings or connects, look again soon.
+        if scan.phase != .ongoing || state.acceptPressedAt != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.scanWhatsApp() }
+        }
+    }
+
+    private var offscreenX: CGFloat {
+        (NSScreen.screens.map(\.frame.maxX).max() ?? 4_000) + 8_000
+    }
+
+    /// Back where it rang, or, once answered, near the top of the main
+    /// display (Accessibility measures from the top left).
+    private func restoreOrigin(for scan: WhatsAppCall.Scan, state: WhatsAppState) -> CGPoint {
+        if scan.phase == .ringing, let origin = state.ringingOrigin { return origin }
+        let screen = NSScreen.screens.first?.frame ?? CGRect(x: 0, y: 0, width: 1_440, height: 900)
+        return CGPoint(x: screen.midX - scan.frame.width / 2, y: 80)
+    }
+
+    private func performWhatsApp(_ action: NotificationAction) {
+        guard let pid = whatsAppProcess else { return }
+        let role = action.role
+        if role == .accept {
+            whatsAppState?.acceptPressedAt = Date()
+            updatePendingRole()
+        }
+        whatsAppQueue.async { [weak self] in
+            let done = WhatsAppCall.press(role, processIdentifier: pid)
+            notificationLog.notice("Pressed WhatsApp \(String(describing: role), privacy: .public): \(done, privacy: .public)")
+            Task { @MainActor in self?.scanWhatsApp() }
+        }
+    }
+
+    /// Gives the WhatsApp call back to its own window.
+    private func releaseWhatsApp() {
+        guard var state = whatsAppState else { return }
+        state.windowReleased = true
+        if state.phase == .ringing { state.releasedWhileRinging = true }
+        whatsAppState = state
+        if state.releasedWhileRinging { whatsAppCall = nil }
+        publishLiveRequest()
+        scanWhatsApp()
+    }
+
+    /// Puts WhatsApp's window back on screen right away (islo. quitting,
+    /// notifications switched off).
+    private func restoreWhatsAppNow() {
+        guard let state = whatsAppState, let pid = whatsAppProcess,
+              let scan = WhatsAppCall.scan(processIdentifier: pid), scan.frame.minX >= offscreenX - 1 else { return }
+        WhatsAppCall.move(processIdentifier: pid, to: restoreOrigin(for: scan, state: state))
     }
     /// The button just pressed, until its banner reacts (a call takes a
     /// couple of seconds to connect).
@@ -1199,6 +1430,9 @@ final class NotificationMonitor: ObservableObject {
                 Task { @MainActor in self?.phoneAppLaunched(app) }
             }
         } else {
+            restoreWhatsAppNow()
+            whatsAppState = nil
+            whatsAppCall = nil
             timer?.invalidate()
             timer = nil
             removeObserver()
@@ -1321,6 +1555,7 @@ final class NotificationMonitor: ObservableObject {
 
     private func scheduleScan() {
         guard timer != nil else { return }
+        scanWhatsApp()
         guard !isScanning else {
             needsRescan = true
             return
@@ -1470,7 +1705,7 @@ final class NotificationMonitor: ObservableObject {
             }
         }
         let candidates = banners.filter { $0.isRequest && releasedRequests[$0.bannerIdentifier] == nil }
-        var current = candidates.first { $0.bannerIdentifier == liveRequest?.bannerIdentifier }
+        var current = candidates.first { $0.bannerIdentifier == bannerRequest?.bannerIdentifier }
             ?? candidates.first
 
         // The call banner is up before macOS has filled it in: the notch
@@ -1512,7 +1747,7 @@ final class NotificationMonitor: ObservableObject {
             }
         }
         // Keep the time the request first showed up (a call's length).
-        if let request = current, let live = liveRequest,
+        if let request = current, let live = bannerRequest,
            live.bannerIdentifier == request.bannerIdentifier,
            live.isOngoingCall == request.isOngoingCall {
             current = CapturedNotification(
@@ -1585,11 +1820,16 @@ final class NotificationMonitor: ObservableObject {
 
     private func setLiveRequest(_ request: CapturedNotification?) {
         hider.heldBanners = request.map { [$0.bannerIdentifier] } ?? []
-        if liveRequest != request { liveRequest = request }
+        bannerRequest = request
+        publishLiveRequest()
     }
 
     /// Presses one of the request's buttons on macOS's banner.
     func perform(_ action: NotificationAction, on request: CapturedNotification) {
+        if request.isWhatsAppCall {
+            performWhatsApp(action)
+            return
+        }
         #if DEBUG
         if debugRequestActive {
             debugRequest(action.role == .accept && request.requestKind == .call ? "answer" : "clear")
@@ -1626,6 +1866,10 @@ final class NotificationMonitor: ObservableObject {
     /// Gives the request back to macOS's own banner.
     func releaseRequest() {
         guard let request = liveRequest else { return }
+        if request.isWhatsAppCall {
+            releaseWhatsApp()
+            return
+        }
         releasedRequests[request.bannerIdentifier] = request.actions
         pressed = nil
         setLiveRequest(nil)
@@ -2042,6 +2286,179 @@ final class NotificationMonitor: ObservableObject {
     }
 }
 
+// MARK: - WhatsApp calls
+
+/// WhatsApp shows a call in a window of its own, not a banner: a small one
+/// while it rings ("Calling_Window", with Accept and Decline buttons whose
+/// identifiers don't change with the language), which grows into the call
+/// window once answered (microphone, end and a few more). islo. reads and
+/// presses it through Accessibility, and moves it out of sight while the
+/// notch stands in for it. Recorded from WhatsApp 26.49 on macOS 27.2.
+enum WhatsAppCall {
+    static let bundleIdentifier = "net.whatsapp.WhatsApp"
+    /// What the notch's request carries in place of a banner identifier.
+    static let requestIdentifier = "WHATSAPP_CALL"
+
+    struct Scan: Equatable {
+        enum Phase: Equatable { case ringing, connecting, ongoing }
+        var phase: Phase
+        /// Who is calling, and "Sesli WhatsApp araması" below it.
+        var caller: String
+        var detail: String
+        /// The microphone button's label; WhatsApp words it by its state.
+        var micLabel: String?
+        /// The window, in Accessibility's top-left coordinates.
+        var frame: CGRect
+    }
+
+    private struct Control {
+        let element: AXUIElement
+        let label: String
+        let identifier: String
+        let frame: CGRect
+    }
+
+    nonisolated static func scan(processIdentifier pid: pid_t) -> Scan? {
+        guard let (window, root) = callWindow(pid) else { return nil }
+        var buttons: [Control] = []
+        var texts: [Control] = []
+        collect(root, depth: 0, buttons: &buttons, texts: &texts)
+        let phase: Scan.Phase
+        if buttons.contains(where: { $0.identifier == "CallUI_AcceptButton" }) {
+            phase = .ringing
+        } else if bottomRow(buttons).count >= 3 {
+            phase = .ongoing
+        } else {
+            // Answered, and the call window is being laid out.
+            phase = .connecting
+        }
+        let lines = texts.filter { !$0.label.isEmpty }.sorted { $0.frame.minY < $1.frame.minY }
+        return Scan(
+            phase: phase,
+            caller: lines.first?.label ?? "",
+            detail: lines.dropFirst().first?.label ?? "",
+            micLabel: microphone(in: buttons)?.label,
+            frame: frame(of: window)
+        )
+    }
+
+    @discardableResult
+    nonisolated static func press(_ role: NotificationAction.Role, processIdentifier pid: pid_t) -> Bool {
+        guard let (_, root) = callWindow(pid) else { return false }
+        var buttons: [Control] = []
+        var texts: [Control] = []
+        collect(root, depth: 0, buttons: &buttons, texts: &texts)
+        let target: Control?
+        switch role {
+        case .accept: target = buttons.first { $0.identifier == "CallUI_AcceptButton" }
+        case .decline: target = buttons.first { $0.identifier == "CallUI_DeclineButton" }
+        case .mute: target = microphone(in: buttons)
+        case .end:
+            // Still ringing: ending it is declining it.
+            target = buttons.first { $0.identifier == "CallUI_DeclineButton" }
+                ?? bottomRow(buttons).max { $0.frame.minX < $1.frame.minX }
+        case .other: target = nil
+        }
+        guard let target else { return false }
+        return AXUIElementPerformAction(target.element, kAXPressAction as CFString) == .success
+    }
+
+    /// Moves the call window; Accessibility measures from the top left.
+    nonisolated static func move(processIdentifier pid: pid_t, to origin: CGPoint) {
+        guard let (window, _) = callWindow(pid) else { return }
+        var point = origin
+        guard let value = AXValueCreate(.cgPoint, &point) else { return }
+        AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, value)
+    }
+
+    // MARK: Reading the window
+
+    private nonisolated static func callWindow(_ pid: pid_t) -> (AXUIElement, AXUIElement)? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.3)
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(application, kAXWindowsAttribute as CFString, &value) == .success,
+              let windows = value as? [AXUIElement] else { return nil }
+        for window in windows {
+            for content in children(window) {
+                if let root = children(content).first(where: { string($0, kAXIdentifierAttribute) == "Calling_Window" }) {
+                    return (window, root)
+                }
+            }
+        }
+        return nil
+    }
+
+    private nonisolated static func collect(_ element: AXUIElement, depth: Int, buttons: inout [Control], texts: inout [Control]) {
+        guard depth < 10 else { return }
+        for child in children(element) {
+            let role = string(child, kAXRoleAttribute) ?? ""
+            let label = (string(child, kAXDescriptionAttribute) ?? string(child, kAXTitleAttribute) ?? "").withoutDirectionMarks
+            let control = Control(
+                element: child,
+                label: label,
+                identifier: string(child, kAXIdentifierAttribute) ?? "",
+                frame: frame(of: child)
+            )
+            if role == kAXButtonRole as String {
+                buttons.append(control)
+            } else if role == kAXStaticTextRole as String {
+                texts.append(control)
+            }
+            collect(child, depth: depth + 1, buttons: &buttons, texts: &texts)
+        }
+    }
+
+    /// The row of call controls along the bottom of the window.
+    private nonisolated static func bottomRow(_ buttons: [Control]) -> [Control] {
+        guard let lowest = buttons.map(\.frame.maxY).max() else { return [] }
+        return buttons.filter { abs($0.frame.maxY - lowest) < 6 }.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// The microphone: like the camera, a button with a narrow options
+    /// button right beside it; the microphone is the last of those pairs
+    /// (alone while ringing, after the camera once answered).
+    private nonisolated static func microphone(in buttons: [Control]) -> Control? {
+        let row = bottomRow(buttons)
+        var paired: [Control] = []
+        for (index, button) in row.enumerated() where index + 1 < row.count {
+            let next = row[index + 1]
+            if button.frame.width >= 36, next.frame.width <= 32, abs(next.frame.minX - button.frame.maxX) < 6 {
+                paired.append(button)
+            }
+        }
+        return paired.last
+    }
+
+    private nonisolated static func frame(of element: AXUIElement) -> CGRect {
+        var origin = CGPoint.zero
+        var size = CGSize.zero
+        var value: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &value) == .success,
+           let value, CFGetTypeID(value) == AXValueGetTypeID() {
+            AXValueGetValue(value as! AXValue, .cgPoint, &origin)
+        }
+        value = nil
+        if AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &value) == .success,
+           let value, CFGetTypeID(value) == AXValueGetTypeID() {
+            AXValueGetValue(value as! AXValue, .cgSize, &size)
+        }
+        return CGRect(origin: origin, size: size)
+    }
+
+    private nonisolated static func children(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return [] }
+        return value as? [AXUIElement] ?? []
+    }
+
+    private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+}
+
 enum FocusTimerMode: String, CaseIterable, Identifiable {
     case timer
     case pomodoro
@@ -2359,6 +2776,10 @@ final class FileShelfManager: ObservableObject {
     private let defaultsKey = "dashboard.fileShelf.items"
     /// When each file went on the shelf, by path, for clearing it later.
     private let addedKey = "dashboard.fileShelf.addedAt"
+    /// Each file's bookmark, by path: macOS follows a renamed or moved file
+    /// through it, where a stored path would only go stale.
+    private let bookmarksKey = "dashboard.fileShelf.bookmarks"
+    private var bookmarks: [String: Data] = [:]
     private var addedAt: [String: Date] = [:]
     /// Shelved files out of reach at launch (an unplugged drive, a folder
     /// macOS hasn't opened up yet). They stay saved, just not shown, so a
@@ -2428,19 +2849,77 @@ final class FileShelfManager: ObservableObject {
 
     init() {
         let paths = UserDefaults.standard.stringArray(forKey: defaultsKey) ?? []
-        items = paths.map(URL.init(fileURLWithPath:)).filter {
-            FileManager.default.fileExists(atPath: $0.path)
-        }
-        let shown = Set(items.map(\.path))
-        unreachable = paths.filter { !shown.contains(URL(fileURLWithPath: $0).path) }
+        bookmarks = UserDefaults.standard.dictionary(forKey: bookmarksKey) as? [String: Data] ?? [:]
         let stored = UserDefaults.standard.dictionary(forKey: addedKey) as? [String: Double] ?? [:]
         // Files shelved before islo. kept dates count from now.
-        for path in items.map(\.path) + unreachable {
+        for path in paths {
             addedAt[path] = stored[path].map(Date.init(timeIntervalSince1970:)) ?? Date()
         }
+        items = paths.map(URL.init(fileURLWithPath:))
+        revalidate()
+        // Files shelved before bookmarks were kept get one now.
+        for url in items where bookmarks[url.path] == nil { bookmarks[url.path] = Self.bookmark(for: url) }
         items.forEach(makeThumbnail)
-        // Only the dates are written here; the list stays exactly as it was.
-        UserDefaults.standard.set(addedAt.mapValues(\.timeIntervalSince1970), forKey: addedKey)
+        persist()
+    }
+
+    /// Follows files that were renamed or moved since they were shelved and
+    /// takes binned ones off. A file out of reach (an unplugged drive) is
+    /// kept, hidden, and comes back once it can be reached again. Run at
+    /// launch and whenever the shelf is shown.
+    func revalidate() {
+        let files = FileManager.default
+        var shown: [URL] = []
+        var hidden: [String] = []
+        for path in items.map(\.path) + unreachable {
+            if files.fileExists(atPath: path) {
+                shown.append(URL(fileURLWithPath: path))
+                continue
+            }
+            switch Self.follow(bookmarks[path]) {
+            case .moved(let url):
+                rekey(from: path, to: url.path)
+                shown.append(url)
+            case .binned:
+                addedAt[path] = nil
+                bookmarks[path] = nil
+            case .unreachable:
+                hidden.append(path)
+            }
+        }
+        var seen = Set<String>()
+        shown = shown.filter { seen.insert($0.standardizedFileURL.path).inserted }
+        guard shown != items || hidden != unreachable else { return }
+        for url in items where !shown.contains(url) { thumbnails[url] = nil }
+        items = shown
+        unreachable = hidden
+        items.forEach { if thumbnails[$0] == nil { makeThumbnail($0) } }
+        persist()
+    }
+
+    private enum Followed { case moved(URL), binned, unreachable }
+
+    private static func follow(_ bookmark: Data?) -> Followed {
+        guard let bookmark else { return .unreachable }
+        var isStale = false
+        guard let url = try? URL(
+            resolvingBookmarkData: bookmark,
+            options: [.withoutUI, .withoutMounting],
+            relativeTo: nil,
+            bookmarkDataIsStale: &isStale
+        ), FileManager.default.fileExists(atPath: url.path) else { return .unreachable }
+        return url.pathComponents.contains(".Trash") ? .binned : .moved(url)
+    }
+
+    private static func bookmark(for url: URL) -> Data? {
+        try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+    }
+
+    private func rekey(from old: String, to new: String) {
+        addedAt[new] = addedAt.removeValue(forKey: old) ?? Date()
+        let url = URL(fileURLWithPath: new)
+        bookmarks.removeValue(forKey: old)
+        bookmarks[new] = Self.bookmark(for: url)
     }
 
     func receive(_ providers: [NSItemProvider]) -> Bool {
@@ -2466,6 +2945,7 @@ final class FileShelfManager: ObservableObject {
         items.insert(url, at: 0)
         items = Array(items.prefix(60))
         addedAt[url.path] = Date()
+        bookmarks[url.path] = Self.bookmark(for: url)
         persist()
         makeThumbnail(url)
     }
@@ -2576,7 +3056,9 @@ final class FileShelfManager: ObservableObject {
             !items.contains { $0.path == path }
         }
         addedAt = addedAt.filter { paths.contains($0.key) }
+        bookmarks = bookmarks.filter { paths.contains($0.key) }
         UserDefaults.standard.set(addedAt.mapValues(\.timeIntervalSince1970), forKey: addedKey)
+        UserDefaults.standard.set(bookmarks, forKey: bookmarksKey)
         UserDefaults.standard.set(paths, forKey: defaultsKey)
     }
 

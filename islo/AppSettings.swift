@@ -137,7 +137,6 @@ enum NotchDisplay: String, CaseIterable, Identifiable {
 enum NotchActivationMode: String, CaseIterable, Identifiable {
     case hover
     case click
-    case activationZone
 
     var id: String { rawValue }
 
@@ -150,13 +149,8 @@ enum NotchActivationMode: String, CaseIterable, Identifiable {
             )
         case .click:
             language.value(
-                turkish: "Yalnızca tıklayınca",
-                english: "Only on click"
-            )
-        case .activationZone:
-            language.value(
-                turkish: "Orta etkin alana gelince",
-                english: "On center activation zone"
+                turkish: "Tıklanınca",
+                english: "On click"
             )
         }
     }
@@ -171,12 +165,7 @@ enum NotchActivationMode: String, CaseIterable, Identifiable {
         case .click:
             language.value(
                 turkish: "Kendiliğinden açılmaz; açmak için çentiğe tıkla.",
-                english: "Never opens automatically; click the compact island to open it."
-            )
-        case .activationZone:
-            language.value(
-                turkish: "Yalnızca işaretçi çentiğin üst ortasına gelince açılır.",
-                english: "Opens only when the pointer reaches the top-center notch area."
+                english: "Never opens by itself; click the notch to open it."
             )
         }
     }
@@ -651,6 +640,11 @@ final class AppSettings: ObservableObject {
 
         notchDisplay = NotchDisplay(rawValue: defaults.string(forKey: Key.notchDisplay) ?? "") ?? .menuBar
 
+        // "Center activation zone" was an option until 2.6.5; it opened on
+        // hover too, only over a narrower part.
+        if defaults.string(forKey: Key.activationMode) == "activationZone" {
+            defaults.set(NotchActivationMode.hover.rawValue, forKey: Key.activationMode)
+        }
         if let savedMode = NotchActivationMode(
             rawValue: defaults.string(forKey: Key.activationMode) ?? ""
         ) {
@@ -894,9 +888,15 @@ final class AppSettings: ObservableObject {
 
     /// Permissions that are missing and break a feature (not ones macOS
     /// simply hasn't asked about yet).
+    /// Everything the Permissions page lists as missing, players included.
+    var missingPermissionCountOnPage: Int {
+        missingPermissionCount + automationStates.values.filter { $0 == .missing }.count
+    }
+
     var missingPermissionCount: Int {
+        // Music and Spotify left off (perhaps on purpose) show on the
+        // Permissions page only, not as a warning everywhere.
         (isAccessibilityTrusted || !(dashboardCommandEchoEnabled || dashboardNotificationsEnabled) ? 0 : 1)
-            + automationStates.values.filter { $0 == .missing }.count
             + folderStates.values.filter { $0 == .missing }.count
             + (calendarEnabled && CalendarManager.shared.authorization == .missing ? 1 : 0)
     }
@@ -1008,19 +1008,14 @@ final class AppSettings: ObservableObject {
 
     func requestAutomationPermission(for target: AutomationTarget) {
         let previous = automationStates[target]
-        // Resetting clears every app islo. may control; when another one is
-        // already allowed, switch this one on in System Settings instead.
-        let othersGranted = automationStates.contains { $0.key != target && $0.value == .granted }
-        if previous == .missing, othersGranted {
+        // macOS never asks again once access was turned off. Resetting would
+        // clear every app islo. may control, the browsers YouTube Music
+        // plays in too, so the switch is turned back on in System Settings.
+        if previous == .missing {
             openAutomationSettings()
             return
         }
         DispatchQueue.global(qos: .userInitiated).async {
-            // macOS never asks again once access was turned off; resetting
-            // islo.'s Automation entries brings the prompt back.
-            if previous == .missing {
-                Self.resetPermission(service: "AppleEvents")
-            }
             // A player that leaves macOS's query unanswered is asked with
             // a real Apple event, which brings up the same prompt.
             Self.unresponsiveLock.lock()

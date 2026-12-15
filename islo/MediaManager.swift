@@ -96,6 +96,16 @@ private enum AppleScriptBridgeError: LocalizedError {
 /// Serializes AppleScript work away from the main actor. Only Sendable value
 /// types leave this actor; NSAppleScript and NSAppleEventDescriptor stay inside.
 private actor AppleScriptBridge {
+    /// A player that hangs (Music busy, Spotify frozen) must not hold every
+    /// later script for the two minutes an Apple event waits by default:
+    /// this actor runs one script at a time. `use` lines stay on top.
+    private static func withTimeout(_ source: String) -> String {
+        let lines = source.components(separatedBy: "\n")
+        let header = lines.prefix { $0.trimmingCharacters(in: .whitespaces).hasPrefix("use ") }
+        let body = lines.dropFirst(header.count)
+        return (header + ["with timeout of 4 seconds"] + body + ["end timeout"]).joined(separator: "\n")
+    }
+
     /// The scripts that run on every poll, compiled once. Compiling is most
     /// of what a poll costs.
     private var compiledScripts: [String: NSAppleScript] = [:]
@@ -290,7 +300,7 @@ private actor AppleScriptBridge {
         if reusable, let compiled = compiledScripts[source] {
             script = compiled
         } else {
-            guard let created = NSAppleScript(source: source) else {
+            guard let created = NSAppleScript(source: Self.withTimeout(source)) else {
                 throw AppleScriptBridgeError.couldNotCreateScript
             }
             script = created
@@ -788,6 +798,8 @@ final class MediaManager: ObservableObject {
     private var needsAnotherRefresh = false
     private var playerObservers: [NSObjectProtocol] = []
     private var artworkKey: String?
+    /// The last song seen, kept when the player briefly can't be read.
+    private var lastSeenTrack: String?
     private var trackIdentifier = ""
     private var volumeRevision = 0
     private var permissionRetryAfter: [MediaSource: Date] = [:]
@@ -1200,8 +1212,12 @@ final class MediaManager: ObservableObject {
         if isShuffleEnabled != snapshot.isShuffleEnabled { isShuffleEnabled = snapshot.isShuffleEnabled }
         if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
 
-        if !snapshot.trackName.isEmpty, artworkKey != nextArtworkKey {
-            trackChangeRevision &+= 1
+        // A new song is announced only while it plays: a paused one found at
+        // launch isn't news, and a poll that failed once and came back with
+        // the same song mustn't announce it again.
+        if !snapshot.trackName.isEmpty, lastSeenTrack != nextArtworkKey {
+            lastSeenTrack = nextArtworkKey
+            if snapshot.isPlaying { trackChangeRevision &+= 1 }
         }
 
         guard artworkKey != nextArtworkKey else { return }

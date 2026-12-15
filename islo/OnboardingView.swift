@@ -33,7 +33,7 @@ struct OnboardingView: View {
             VStack(spacing: 0) {
                 HStack {
                     Spacer()
-                    ChipPicker(selection: $settings.language, options: AppLanguage.allCases.map { ($0, $0.title) }, accent: accent)
+                    ChipPicker(selection: $settings.language, options: AppLanguage.allCases.map { ($0, $0.title) }, accent: accent, onAccent: onAccent)
                 }
                 .padding(.horizontal, 22)
                 .padding(.top, 14)
@@ -155,7 +155,7 @@ struct OnboardingView: View {
             AccentSwatchPicker(selection: $settings.accentTheme, language: settings.language)
                 .padding(.top, 4)
             labeled(text("Ton", "Tone")) {
-                ChipPicker(selection: $settings.surfaceTone, options: SurfaceTone.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent)
+                ChipPicker(selection: $settings.surfaceTone, options: SurfaceTone.allCases.map { ($0, $0.title(language: settings.language)) }, accent: accent, onAccent: onAccent)
             }
             Text(text("Ton, rengin açılan çentiğe ne kadar sineceğini belirler.", "Tone sets how much the colour tints the open notch."))
                 .font(.system(size: 12.5))
@@ -221,7 +221,7 @@ struct OnboardingView: View {
             Spacer(minLength: 0)
             if let state, let action, state != .granted {
                 Button(state == .missing ? text("Ayarları aç", "Open Settings") : text("İzin ver", "Allow"), action: action)
-                    .buttonStyle(IsloButtonStyle(prominent: true, accent: accent))
+                    .buttonStyle(IsloButtonStyle(prominent: true, accent: accent, onAccent: onAccent))
             }
         }
         .padding(16)
@@ -324,7 +324,7 @@ struct OnboardingView: View {
             Button(primaryTitle) {
                 if page == .ready { finish() } else { go(to: Page(rawValue: page.rawValue + 1) ?? .ready) }
             }
-            .buttonStyle(HeroButtonStyle(accent: accent))
+            .buttonStyle(HeroButtonStyle(accent: accent, onAccent: onAccent))
             .keyboardShortcut(.defaultAction)
             .disabled(isFinishing)
         }
@@ -413,6 +413,8 @@ struct OnboardingView: View {
     }
     private func text(_ tr: String, _ en: String) -> String { settings.language.value(turkish: tr, english: en) }
     private var accent: Color { settings.accentTheme.color }
+    /// Text on an accent fill: black on yellow and mint, as in Settings.
+    private var onAccent: Color { settings.accentTheme == .yellow || settings.accentTheme == .mint ? .black : .white }
     private var launchAtLoginBinding: Binding<Bool> { Binding(get: { settings.launchAtLogin }, set: settings.setLaunchAtLogin) }
     private var automaticUpdatesBinding: Binding<Bool> { Binding(get: { updateManager.automaticUpdatesEnabled }, set: updateManager.setAutomaticUpdates) }
 }
@@ -437,11 +439,13 @@ private struct GlanceDemo {
 /// The big button that moves the guide along.
 private struct HeroButtonStyle: ButtonStyle {
     let accent: Color
+    /// Black on the light colours (yellow, mint), white otherwise.
+    var onAccent: Color = .white
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(onAccent)
             .padding(.horizontal, 22)
             .frame(height: 40)
             .background(

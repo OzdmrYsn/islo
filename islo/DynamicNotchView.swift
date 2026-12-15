@@ -198,6 +198,10 @@ struct DynamicNotchView: View {
     @State private var echoActionDone: String?
     /// A meeting alert that arrived while the dashboard was open.
     @State private var pendingEventAlert: CalendarEventInfo?
+    /// Any other alert that arrived while the dashboard was open.
+    @State private var heldEcho: (kind: CommandEchoKind, at: Date)?
+    /// When the HUD on screen is due to go.
+    @State private var echoDeadline = Date.distantPast
     @State private var commandEchoTask: Task<Void, Never>?
     @State private var pendingSkipDirection: MediaSkipDirection?
     /// The call or AirDrop the notch has already made room for.
@@ -533,6 +537,8 @@ struct DynamicNotchView: View {
         }
         .onChange(of: dashboardSection) { section in
             if section == .notifications { notificationMonitor.markAllRead() }
+            // Files renamed, moved or binned since they were shelved.
+            if section == .shelf { fileShelfManager.revalidate() }
         }
         // macOS's banner only steps aside while the closed notch can show it.
         .onChange(of: presentation) { state in
@@ -1168,7 +1174,7 @@ struct DynamicNotchView: View {
         // Nothing live: the forecast gets the whole pane.
         let isQuiet = items.allSatisfy { if case .weather = $0 { true } else { false } }
 
-        if let weather, !weather.hourly.isEmpty, showsHourlyWeather || isQuiet {
+        if let weather, !weather.upcomingHours.isEmpty, showsHourlyWeather || isQuiet {
             hourlyWeatherStrip(weather)
         } else if items.isEmpty {
             VStack(spacing: 6) {
@@ -1194,8 +1200,8 @@ struct DynamicNotchView: View {
         switch item {
         case let .permission(permission):
             nowRowCard(
-                title: permission.detail.isEmpty ? permission.tool : "\(permission.tool) · \(permission.detail)",
-                subtitle: localized("\(permission.source.name) izin istiyor · \(permission.project)", "\(permission.source.name) asks permission · \(permission.project)"),
+                title: agentRequestTitle(permission),
+                subtitle: agentRequestKind(permission) + " · \(permission.project)",
                 help: localized("Ajanları aç", "Open agents"),
                 action: { selectDashboardSection(.agents) },
                 leading: { agentGlyph(permission.source, state: .waiting, size: 26) }
@@ -1410,7 +1416,7 @@ struct DynamicNotchView: View {
                     .lineLimit(1)
             }
             HStack(spacing: 0) {
-                ForEach(Array(weather.hourly.enumerated()), id: \.element.id) { index, hour in
+                ForEach(Array(weather.upcomingHours.enumerated()), id: \.element.id) { index, hour in
                     VStack(spacing: 4) {
                         Text(index == 0 ? localized("Şimdi", "Now") : hourLabel(hour.date))
                             .font(.system(size: 8.5, weight: .semibold))
@@ -1439,7 +1445,7 @@ struct DynamicNotchView: View {
     }
 
     private func hourlyTrendText(_ weather: WeatherSnapshot) -> String {
-        let temperatures = weather.hourly.map(\.temperature)
+        let temperatures = weather.upcomingHours.map(\.temperature)
         guard let low = temperatures.min(), let high = temperatures.max(), let first = temperatures.first, let last = temperatures.last else { return "" }
         if high - low < 1.5 {
             return localized("Önümüzdeki saatlerde \(Int(first.rounded()))° civarında sabit", "Steady around \(Int(first.rounded()))° for the next hours")
@@ -1477,7 +1483,7 @@ struct DynamicNotchView: View {
                 Text("\(Int(weather.temperature.rounded()))°")
                     .font(.system(size: 11, weight: .semibold).monospacedDigit())
                     .foregroundStyle(primaryColor)
-                if !weather.hourly.isEmpty {
+                if !weather.upcomingHours.isEmpty {
                     Image(systemName: showsHourlyWeather ? "chevron.up" : "chevron.down")
                         .font(.system(size: 7, weight: .bold))
                         .foregroundStyle(primaryColor.opacity(0.4))
@@ -2393,6 +2399,23 @@ struct DynamicNotchView: View {
         .help(session.cwd)
     }
 
+    /// "Claude izin istiyor" or, for a question, "Claude soru soruyor".
+    private func agentRequestKind(_ permission: AgentPermission) -> String {
+        permission.questions.isEmpty
+            ? localized("\(permission.source.name) izin istiyor", "\(permission.source.name) is asking for permission")
+            : localized("\(permission.source.name) soru soruyor", "\(permission.source.name) has a question")
+    }
+
+    /// The command or file for a permission; the question itself for a
+    /// question, never the tool's raw input.
+    private func agentRequestTitle(_ permission: AgentPermission) -> String {
+        if let question = permission.questions.first {
+            let more = permission.questions.count > 1 ? " (+\(permission.questions.count - 1))" : ""
+            return question.text + more
+        }
+        return permission.detail.isEmpty ? permission.tool : "\(permission.tool) · \(permission.detail)"
+    }
+
     private func agentPermissionRow(_ permission: AgentPermission) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return VStack(alignment: .leading, spacing: 7) {
@@ -2400,7 +2423,7 @@ struct DynamicNotchView: View {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color.orange)
-                Text(localized("\(permission.source.name) izin istiyor · \(permission.project)", "\(permission.source.name) asks permission · \(permission.project)"))
+                Text(agentRequestKind(permission) + " · \(permission.project)")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(primaryColor)
                     .lineLimit(1)
@@ -2589,16 +2612,19 @@ struct DynamicNotchView: View {
             .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(tint.opacity(0.16)))
     }
 
-    /// Closed notch, left wing: a pulsing mark while an agent works.
+    /// Closed notch, left wing: a pulsing mark while an agent works. The
+    /// pulse runs in Core Animation; redrawing it in SwiftUI ten times a
+    /// second cost CPU for as long as an agent ran.
     private var agentMiniMark: some View {
         let isWaiting = agentHub.waitingCount > 0
-        return TimelineView(.animation(minimumInterval: 1.0 / 10.0, paused: isWaiting || isSurfaceConcealed)) { context in
-            Image(systemName: isWaiting ? "hand.raised.fill" : "sparkle")
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(isWaiting ? Color.orange : accent)
-                .opacity(isWaiting ? 1 : 0.5 + 0.5 * abs(sin(context.date.timeIntervalSinceReferenceDate * 2.2)))
-                .frame(width: 20, height: 20)
-        }
+        return PulsingSymbol(
+            symbol: isWaiting ? "hand.raised.fill" : "sparkle",
+            color: NSColor(isWaiting ? Color.orange : accent),
+            pointSize: 12,
+            pulses: !isWaiting && !isSurfaceConcealed && !reduceMotion
+        )
+        .frame(width: 20, height: 20)
+        .accessibilityHidden(true)
     }
 
     /// Closed notch, right wing: how long it has been at it, or that it waits.
@@ -2944,7 +2970,7 @@ struct DynamicNotchView: View {
                         NSWorkspace.shared.open(url)
                     }
                 }
-                roundIconButton("doc.on.doc.fill", label: localized("Kopyala", "Copy"), filled: entry.linkURL == nil, size: 30) {
+                roundIconButton(clipboardHistoryManager.justCopied == entry.id ? "checkmark" : "doc.on.doc.fill", label: localized("Kopyala", "Copy"), filled: entry.linkURL == nil, size: 30) {
                     clipboardHistoryManager.copy(entry)
                 }
             }
@@ -3015,7 +3041,10 @@ struct DynamicNotchView: View {
         for item in items where !appNames.contains(item.appName) && appNames.count < 3 {
             appNames.append(item.appName)
         }
-        let filtered = notificationFilter.map { name in items.filter { $0.appName == name } } ?? items
+        // A filter whose app has dropped out of the chips would hide new
+        // notifications with nothing on screen to say so; it lapses instead.
+        let activeFilter = notificationFilter.flatMap { appNames.contains($0) ? $0 : nil }
+        let filtered = activeFilter.map { name in items.filter { $0.appName == name } } ?? items
 
         return HStack(spacing: 14) {
             dashboardCard {
@@ -3054,9 +3083,9 @@ struct DynamicNotchView: View {
                         autoClearChooser($settings.notificationAutoClear)
                     } else {
                         HStack(spacing: 6) {
-                            filterChip(localized("Tümü", "All"), isSelected: notificationFilter == nil) { notificationFilter = nil }
+                            filterChip(localized("Tümü", "All"), isSelected: activeFilter == nil) { notificationFilter = nil }
                             ForEach(appNames, id: \.self) { name in
-                                filterChip(name, isSelected: notificationFilter == name) { notificationFilter = name }
+                                filterChip(name, isSelected: activeFilter == name) { notificationFilter = name }
                             }
                             Spacer(minLength: 0)
                             autoClearButton(.notifications, settings.notificationAutoClear)
@@ -3142,10 +3171,8 @@ struct DynamicNotchView: View {
 
     private func relativeTime(_ date: Date) -> String {
         guard Date().timeIntervalSince(date) > 50 else { return localized("şimdi", "now") }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.locale = Locale(identifier: settings.language == .turkish ? "tr_TR" : "en_US")
-        formatter.unitsStyle = .short
-        return formatter.localizedString(for: date, relativeTo: .now)
+        return ViewCache.relativeFormatter(turkish: settings.language == .turkish)
+            .localizedString(for: date, relativeTo: .now)
     }
 
     /// Opens the notch straight onto the notifications list.
@@ -3545,6 +3572,10 @@ struct DynamicNotchView: View {
             return (index, lines[index], index + 1 < lines.count ? lines[index + 1] : "")
         case .notFound:
             return (-5, localized("Bu şarkının sözü bulunamadı", "No lyrics for this song"), "LRCLIB")
+        case .offline:
+            return (-7, localized("İnternet bağlantısı yok", "No internet connection"), localized("Bağlantı gelince sözler yüklenir", "Lyrics load once you're back online"))
+        case .failed:
+            return (-8, localized("Sözler şu an alınamıyor", "Lyrics can't be loaded right now"), localized("Sözler düğmesine yeniden basınca tekrar denenir", "Press the lyrics button again to retry"))
         case .unavailable:
             return (-4, localized("Sözlere şu an ulaşılamıyor", "Lyrics are unavailable right now"), localized("LRCLIB meşgul · birazdan yeniden denenecek", "LRCLIB is busy · trying again shortly"))
         case .idle:
@@ -3693,6 +3724,9 @@ struct DynamicNotchView: View {
                 systemEchoHUD
             }
         }
+        // Meetings, rain, updates and the rest wait while the pointer is on
+        // them, like the screenshot and download HUDs always did.
+        .onHover(perform: echoHoverChanged)
     }
 
     /// Rain within the hour: when it starts, how likely, and the next two
@@ -4224,6 +4258,8 @@ struct DynamicNotchView: View {
 
     private func requestTitle(_ item: CapturedNotification) -> String {
         switch item.requestKind {
+        case .call where item.isWhatsAppCall:
+            item.isOngoingCall ? localized("WhatsApp'ta", "On WhatsApp") : localized("WhatsApp araması", "WhatsApp call")
         case .call: item.isOngoingCall ? localized("Aramada", "On a call") : localized("Gelen arama", "Incoming call")
         case .airDrop: "AirDrop"
         case .other: item.appName
@@ -4268,8 +4304,8 @@ struct DynamicNotchView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(localized("macOS bildiriminde göster", "Show macOS's own banner"))
-                .accessibilityLabel(Text(localized("macOS bildiriminde göster", "Show macOS's own banner")))
+                .help(releaseLabel(item))
+                .accessibilityLabel(Text(releaseLabel(item)))
                 .frame(maxWidth: layout.hasCameraHousing ? commandEchoWingWidth : .infinity, alignment: .trailing)
             }
             .padding(.horizontal, 18)
@@ -4334,6 +4370,12 @@ struct DynamicNotchView: View {
         .onHover(perform: echoHoverChanged)
     }
 
+    private func releaseLabel(_ item: CapturedNotification) -> String {
+        item.isWhatsAppCall
+            ? localized("WhatsApp'ın penceresinde göster", "Show in WhatsApp's window")
+            : localized("macOS bildiriminde göster", "Show macOS's own banner")
+    }
+
     /// Decline first, accept last (where the hand ends up); at most one
     /// extra button the banner offers.
     private func requestButtons(_ item: CapturedNotification) -> [NotificationAction] {
@@ -4394,6 +4436,13 @@ struct DynamicNotchView: View {
                         label: mute.title
                     ) {
                         notificationMonitor.perform(mute, on: item)
+                    }
+                }
+                if item.isWhatsAppCall {
+                    // WhatsApp's window holds the rest (camera, adding
+                    // someone); it comes back on request.
+                    callIconButton("rectangle.topthird.inset.filled", fill: Color.white.opacity(0.16), label: releaseLabel(item)) {
+                        notificationMonitor.releaseRequest()
                     }
                 }
                 if let end = item.action(.end) {
@@ -4657,10 +4706,7 @@ struct DynamicNotchView: View {
         case .rain(let outlook): rainStartText(outlook)
         case .agentFinished(let session): localized("\(session.source.name) bitirdi", "\(session.source.name) finished")
         case .agentWaiting(let session): localized("\(session.source.name) seni bekliyor", "\(session.source.name) is waiting for you")
-        case .agentPermission(let permission):
-            permission.questions.isEmpty
-                ? localized("\(permission.source.name) izin istiyor", "\(permission.source.name) asks permission")
-                : localized("\(permission.source.name) soruyor", "\(permission.source.name) asks")
+        case .agentPermission(let permission): agentRequestKind(permission)
         case .updateAvailable(let version): localized("islo. \(version) hazır", "islo. \(version) is ready")
         case .upcomingEvent(let event): event.title
         case .headphones(let battery): battery.name
@@ -4716,9 +4762,23 @@ struct DynamicNotchView: View {
     }
 
     private func showCommandEchoIfNeeded() {
+        showEcho(commandEchoManager.event)
+    }
+
+    /// Alerts worth seeing later when they arrive while the dashboard is open
+    /// (a screenshot, a download, headphones…). Volume and the like aren't;
+    /// notifications collect in their tab and requests take the notch anyway.
+    private func holdsForLater(_ kind: CommandEchoKind) -> Bool {
+        switch kind {
+        case .screenshotPreview, .downloadFinished, .headphones, .power, .timerFinished,
+             .rain, .privacy, .agentFinished, .agentWaiting, .updateAvailable: true
+        default: false
+        }
+    }
+
+    private func showEcho(_ incoming: CommandEchoKind) {
         // The open dashboard already shows volume and playback; swapping it
         // for a HUD would yank it away mid-interaction.
-        let incoming = commandEchoManager.event
         let isAllowed: Bool
         switch incoming {
         case .notification, .request: isAllowed = settings.dashboardNotificationsEnabled
@@ -4738,13 +4798,24 @@ struct DynamicNotchView: View {
         case .trackChanged: isAllowed = settings.showOnTrackChange
         default: isAllowed = settings.dashboardCommandEchoEnabled
         }
-        guard isAllowed, presentation == .idle else { return }
+        guard isAllowed else { return }
+        // During a call its microphone (or camera) is the call itself, and
+        // the call's own HUD is up: "microphone on" would only cover it.
+        if case .privacy = incoming, notificationMonitor.liveRequest?.requestKind == .call { return }
+        guard presentation == .idle else {
+            if holdsForLater(incoming) { heldEcho = (incoming, Date()) }
+            return
+        }
         // Volume, copy and the like never cover a notification, a meeting,
         // a finished timer or a device/privacy alert that is showing.
         // (A call that was just answered is the same HUD moving on.)
         var continuesRequest = false
         if case .request = displayedEcho, case .request = incoming { continuesRequest = true }
-        if isCommandEchoVisible, displayedEcho.isImportant, !incoming.isImportant, !continuesRequest { return }
+        // A call or an AirDrop, ringing or under way, takes the notch from
+        // any other HUD.
+        var isRequest = false
+        if case .request = incoming { isRequest = true }
+        if isCommandEchoVisible, displayedEcho.isImportant, !incoming.isImportant, !continuesRequest, !isRequest { return }
         // A ringing call or an AirDrop waiting for an answer keeps the notch:
         // macOS's own banner is held back meanwhile, so covering it would
         // leave nowhere to answer. Notifications still collect in their tab.
@@ -4787,7 +4858,14 @@ struct DynamicNotchView: View {
         case .trackChanged: duration = settings.trackChangeDisplayDuration
         default: duration = 1.45
         }
+        echoDeadline = Date().addingTimeInterval(duration)
         scheduleEchoHide(after: duration, animation: echoAnimation)
+    }
+
+    /// What is left of the HUD's own time, at least the short grace after
+    /// the pointer leaves: passing over a 7-second preview mustn't cut it.
+    private var echoTimeLeft: Double {
+        max(echoDeadline.timeIntervalSinceNow, 1.6)
     }
 
     /// Hides the HUD after `delay`, unless the pointer is on it; leaving it
@@ -4808,7 +4886,7 @@ struct DynamicNotchView: View {
                         scheduleEchoHide(after: 1, animation: echoAnimation)
                     } else {
                         isEchoHovered = false
-                        scheduleEchoHide(after: 1.6, animation: echoAnimation)
+                        scheduleEchoHide(after: echoTimeLeft, animation: echoAnimation)
                     }
                     return
                 }
@@ -4833,7 +4911,7 @@ struct DynamicNotchView: View {
             // pointer is really on it and lets it go if the exit is missed.
             scheduleEchoHide(after: 1)
         } else if isCommandEchoVisible {
-            scheduleEchoHide(after: 1.6)
+            scheduleEchoHide(after: echoTimeLeft)
         }
     }
 
@@ -5203,7 +5281,7 @@ struct DynamicNotchView: View {
 
     private func handleContinuousHover(_ phase: HoverPhase) {
         switch phase {
-        case let .active(location):
+        case .active:
             isPointerInside = true
             hoverTask?.cancel()
 
@@ -5214,17 +5292,7 @@ struct DynamicNotchView: View {
                 return
             }
 
-            let shouldExpand: Bool
-            switch settings.activationMode {
-            case .hover:
-                shouldExpand = true
-            case .click:
-                shouldExpand = false
-            case .activationZone:
-                shouldExpand = isInsideActivationZone(location)
-            }
-
-            if shouldExpand {
+            if settings.activationMode == .hover {
                 isTemporaryTrackPreview = false
                 schedulePresentation(.expanded)
             }
@@ -5240,20 +5308,6 @@ struct DynamicNotchView: View {
                 schedulePresentation(.idle)
             }
         }
-    }
-
-    private func isInsideActivationZone(_ location: CGPoint) -> Bool {
-        let zoneWidth: CGFloat
-        if layout.hasCameraHousing {
-            zoneWidth = min(
-                layout.cameraHousingWidth + 24,
-                preferredSize.width
-            )
-        } else {
-            zoneWidth = min(76, preferredSize.width)
-        }
-
-        return abs(location.x - preferredSize.width / 2) <= zoneWidth / 2
     }
 
     private func showTrackChangePreviewIfNeeded() {
@@ -5373,6 +5427,15 @@ struct DynamicNotchView: View {
                         commandEchoManager.showUpcomingEvent(pending)
                     }
                 }
+            } else if let held = heldEcho {
+                // An alert that came while the dashboard was open, if it is
+                // still fresh.
+                heldEcho = nil
+                if Date().timeIntervalSince(held.at) < 60 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                        showEcho(held.kind)
+                    }
+                }
             }
         } else {
             // Opening replaces a system-change HUD instead of stretching it.
@@ -5386,6 +5449,7 @@ struct DynamicNotchView: View {
             // Selecting the tab marks them read; opening onto it already
             // selected must too.
             if dashboardSection == .notifications { notificationMonitor.markAllRead() }
+            if dashboardSection == .shelf { fileShelfManager.revalidate() }
         }
 
         withAnimation(presentationAnimation) {
@@ -5399,6 +5463,7 @@ struct DynamicNotchView: View {
             startAutoCloseWatch()
         } else {
             stopAutoCloseWatch()
+            NotificationCenter.default.post(name: .isloDidCollapse, object: nil)
         }
     }
 
@@ -5430,7 +5495,7 @@ struct DynamicNotchView: View {
                     outsideSince = nil
                     continue
                 }
-                // "Only on click" closes on a click elsewhere. A button held
+                // "On click" closes on a click elsewhere. A button held
                 // down is a drag on its way out (a shelf file, a screenshot)
                 // or a slider being pulled past the edge.
                 guard hasVisited,
@@ -6060,6 +6125,17 @@ private struct AnimatedPercentText: View, Animatable {
 @MainActor
 private enum ViewCache {
     private static var formatters: [String: DateFormatter] = [:]
+    private static var relativeFormatters: [Bool: RelativeDateTimeFormatter] = [:]
+
+    /// "5 dk önce": rows ask for it every second, so one per language.
+    static func relativeFormatter(turkish: Bool) -> RelativeDateTimeFormatter {
+        if let formatter = relativeFormatters[turkish] { return formatter }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.locale = Locale(identifier: turkish ? "tr_TR" : "en_US")
+        formatter.unitsStyle = .short
+        relativeFormatters[turkish] = formatter
+        return formatter
+    }
     private static var icons = NSCache<NSString, NSImage>()
 
     static func formatter(_ key: String, configure: (DateFormatter) -> Void) -> DateFormatter {
@@ -6197,6 +6273,86 @@ private struct WaveformLayers: NSViewRepresentable {
                 wave.isRemovedOnCompletion = false
                 bar.add(wave, forKey: "wave")
             }
+        }
+    }
+}
+
+/// An SF Symbol that fades in and out while something works. Core
+/// Animation runs the fade, so it costs islo. nothing per frame.
+private struct PulsingSymbol: NSViewRepresentable {
+    let symbol: String
+    let color: NSColor
+    let pointSize: CGFloat
+    let pulses: Bool
+
+    func makeNSView(context: Context) -> SymbolView { SymbolView() }
+
+    func updateNSView(_ view: SymbolView, context: Context) {
+        view.update(symbol: symbol, color: color, pointSize: pointSize, pulses: pulses)
+    }
+
+    final class SymbolView: NSView {
+        private let symbolLayer = CALayer()
+        private var pulses = false
+        private var drawn = ""
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            symbolLayer.contentsGravity = .center
+            layer?.addSublayer(symbolLayer)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func layout() {
+            super.layout()
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            symbolLayer.frame = bounds
+            CATransaction.commit()
+        }
+
+        /// A window that comes back on screen has dropped its animations.
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            symbolLayer.contentsScale = window?.backingScaleFactor ?? 2
+            if window != nil { applyPulse() }
+        }
+
+        func update(symbol: String, color: NSColor, pointSize: CGFloat, pulses: Bool) {
+            let key = "\(symbol)|\(color)|\(pointSize)"
+            if key != drawn {
+                drawn = key
+                let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .bold)
+                    .applying(NSImage.SymbolConfiguration(paletteColors: [color]))
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                symbolLayer.contentsScale = window?.backingScaleFactor ?? 2
+                symbolLayer.contents = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+                    .withSymbolConfiguration(configuration)
+                CATransaction.commit()
+            }
+            guard pulses != self.pulses else { return }
+            self.pulses = pulses
+            applyPulse()
+        }
+
+        private func applyPulse() {
+            symbolLayer.removeAnimation(forKey: "pulse")
+            guard pulses else { return }
+            let pulse = CABasicAnimation(keyPath: "opacity")
+            pulse.fromValue = 0.5
+            pulse.toValue = 1
+            pulse.duration = 0.72
+            pulse.autoreverses = true
+            pulse.repeatCount = .infinity
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pulse.isRemovedOnCompletion = false
+            symbolLayer.add(pulse, forKey: "pulse")
         }
     }
 }
