@@ -3,6 +3,54 @@
     <channel>
         <title>islo.</title>
         <item>
+            <title>2.6.5</title>
+            <description><![CDATA[
+<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
+<h3>Türkçe</h3>
+<p>islo. 2.6.5 WhatsApp aramalarını çentiğe getirir ve kapsamlı bir düzeltme turudur.</p>
+<h4>Yenilikler</h4>
+<ul>
+<li><b>WhatsApp araması çentikte:</b> WhatsApp'tan gelen arama çentikte çalar; arayanı gösterir, Reddet ya da Yanıtla'ya çentikten basarsın. Arama sürerken çentikte süre, sessize alma ve kapatma düğmesi durur; WhatsApp'ın penceresini istersen tek tıkla geri getirirsin.</li>
+<li><b>İki açılma seçeneği:</b> Çentik ya üzerine gelince ya da tıklanınca açılır. "Orta etkin alan" seçeneği kalktı; onu seçenler "Üzerine gelince"ye geçer.</li>
+</ul>
+<h4>Düzeltmeler</h4>
+<ul>
+<li><b>Uyarılar:</b> İşaretçi üzerindeyken hepsi bekler, kısa bir geçiş sürelerini kısaltmaz; çentik açıkken gelenler kapanınca gösterilir. Arama sürerken "mikrofon açık" uyarısı aramanın önüne geçmez.</li>
+<li><b>Müzik:</b> Music ya da Spotify donsa da islo. donmaz; duraklatılmış bir şarkı yeni şarkı gibi duyurulmaz.</li>
+<li><b>Ajanlar:</b> Claude'un soruları sorunun kendisiyle görünür; çentik gizliyken izin istekleri hemen terminale gider; ajan simgesi daha az işlemci kullanır; bağlantı, kısayolla bağlanmış ayar dosyalarını bozmaz.</li>
+<li><b>Raf ve pano:</b> Raftaki dosyanın adı değişse ya da taşınsa da raf onu bulur; panodan tekrar kopyalanan metin çoğalmaz.</li>
+<li><b>Tam ekran:</b> Çentiğin ekranındaki tam ekran uygulamada çentik gizlenir, ⌥Space ile istediğinde gelir.</li>
+<li><b>İzinler:</b> "Düzelt" tarayıcı izinlerini silmez; Music ya da Spotify iznini kapalı bırakmak her yerde uyarı göstermez.</li>
+<li><b>Diğer:</b> Sessiz tuşu islo.'nun sessize alamadığı çıkışlarda macOS'a bırakılır; hava durumu internet gelince hemen yenilenir; şarkı sözleri bağlantı yokken bunu söyler; tanıtımdaki düğmeler sarı ve nane temalarında okunur.</li>
+</ul>
+<p><i>WhatsApp araması için Bildirimler özelliğinin ve Erişilebilirlik izninin açık olması gerekir. WhatsApp'ı Ayarlar › Uyarılar › Bildirimler'de kapatırsan aramaları WhatsApp kendi penceresinde göstermeye devam eder.</i></p>
+<h3>English</h3>
+<p>islo. 2.6.5 brings WhatsApp calls to the notch and a broad round of fixes.</p>
+<h4>New</h4>
+<ul>
+<li><b>WhatsApp calls in the notch:</b> a WhatsApp call rings in the notch; it shows who is calling, and you decline or answer right there. During the call the notch keeps its length, mute and hang up, and WhatsApp's own window comes back with one click when you want it.</li>
+<li><b>Two ways to open:</b> the notch opens on hover or on click. The center activation zone is gone; anyone who chose it moves to On hover.</li>
+</ul>
+<h4>Fixes</h4>
+<ul>
+<li><b>Alerts:</b> every alert waits while the pointer is on it, a brief pass no longer cuts it short, and alerts that come while the notch is open show once it closes. The "microphone on" alert no longer covers a call.</li>
+<li><b>Music:</b> a frozen Music or Spotify no longer freezes islo., and a paused song isn't announced as new.</li>
+<li><b>Agents:</b> Claude's questions show the question itself; permission requests go straight to the terminal while the notch is hidden; the agent mark uses less CPU; connecting no longer breaks symlinked settings files.</li>
+<li><b>Shelf and clipboard:</b> the shelf finds files that were renamed or moved; copying from the clipboard history no longer duplicates the entry.</li>
+<li><b>Full screen:</b> the notch hides over a full-screen app on its display and comes out with ⌥Space when you want it.</li>
+<li><b>Permissions:</b> "Fix" no longer clears your browsers' permissions, and leaving Music or Spotify off no longer raises a warning everywhere.</li>
+<li><b>Also:</b> the mute key is left to macOS on outputs islo. can't mute; weather refreshes as soon as you're back online; lyrics say when you're offline; the welcome guide's buttons are readable in yellow and mint.</li>
+</ul>
+<p><i>WhatsApp calls need Notifications on and Accessibility access. If you switch WhatsApp off in Settings › Alerts › Notifications, WhatsApp keeps showing calls in its own window.</i></p>
+]]></description>
+            <pubDate>Wed, 16 Dec 2026 02:48:45 +0300</pubDate>
+            <link>https://github.com/OzdmrYsn/islo</link>
+            <sparkle:version>36</sparkle:version>
+            <sparkle:shortVersionString>2.6.5</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.5/islo-2.6.5.zip" length="7933513" type="application/octet-stream" sparkle:edSignature="cy7Afzv/TxvIuYau5VZilR6amVsi9pLu6tYW0NU99V6K420pXKk0/w32vabYUEUIhWfQFtAeaoFsuBYtvbTZDA=="/>
+        </item>
+        <item>
             <title>2.6.4</title>
             <description><![CDATA[
 <style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
@@ -83,44 +131,6 @@
             <sparkle:shortVersionString>2.6.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.3/islo-2.6.3.zip" length="7715830" type="application/octet-stream" sparkle:edSignature="IWFAnloPEjo6KMxdmc52OBPYPFqiMjp2uPuJHSyZSeImfNcleLb/mLbryoHN0q65CyXoyMk4DSpCwPdV1/MLDA=="/>
-        </item>
-        <item>
-            <title>2.6.2</title>
-            <description><![CDATA[
-<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
-<h3>Türkçe</h3>
-<p>islo. 2.6.2 ile iPhone'una gelen arama çentikte.</p>
-<h4>Yenilikler</h4>
-<ul>
-<li><b>Gelen arama çentikte:</b> iPhone'un çaldığında Mac'in yanında beliren bildirim yerine çentik açılır; arayanı gösterir, Yanıtla ya da Reddet'e çentikten basarsın.</li>
-<li><b>Arama sürerken:</b> çentik ince bir şeride iner: arayan, geçen süre, mikrofonu kapatma ve aramayı bitirme düğmesi.</li>
-<li><b>Daha erken haber:</b> çentik, macOS kendi bildirimini hazırlamayı bitirmeden, arama Mac'e ulaşır ulaşmaz açılır.</li>
-</ul>
-<h4>İyileştirmeler</h4>
-<ul>
-<li>Yanıt bekleyen istekler (arama, ajan izni) işaretçi üzerinden geçince kaybolmuyor; yanıtlanana kadar yerinde kalıyor.</li>
-</ul>
-<p><i>Arama, Bildirimler özelliği açıkken ve Erişilebilirlik izni verilmişken çentikte gösterilir. Çentik paneli açıksa arama geldiğinde kapanıp aramayı gösterir. Düğmeler çentikten çalışmazsa macOS'un kendi bildirimi geri gelir.</i></p>
-<h3>English</h3>
-<p>islo. 2.6.2 brings calls to your iPhone into the notch.</p>
-<h4>New</h4>
-<ul>
-<li><b>Incoming calls in the notch:</b> when your iPhone rings, the notch opens instead of the banner at the side of the screen; it shows who is calling, and you answer or decline right there.</li>
-<li><b>During the call:</b> the notch settles into a thin strip: the caller, the time so far, mute and hang up.</li>
-<li><b>Sooner:</b> the notch opens as soon as the call reaches your Mac, before macOS has finished preparing its own banner.</li>
-</ul>
-<h4>Improvements</h4>
-<ul>
-<li>Requests that wait for an answer (a call, an agent's permission) no longer slip away when the pointer passes over them; they stay until answered.</li>
-</ul>
-<p><i>Calls show in the notch while Notifications is on and Accessibility access is granted. An open dashboard closes to show the call. If the buttons can't be reached from the notch, macOS's own banner comes back.</i></p>
-]]></description>
-            <pubDate>Fri, 20 Nov 2026 14:05:37 +0300</pubDate>
-            <link>https://github.com/OzdmrYsn/islo</link>
-            <sparkle:version>33</sparkle:version>
-            <sparkle:shortVersionString>2.6.2</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.2/islo-2.6.2.zip" length="7704870" type="application/octet-stream" sparkle:edSignature="3jCA43nmUOnmL14VR6slvwoMASjyVHCjsiNrmQ5Td4XWnz5dF08tnodI1ve2Xp7CkEGF8hEgUkzwcyK0B3qRCw=="/>
         </item>
     </channel>
 </rss>
