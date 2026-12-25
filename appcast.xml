@@ -3,6 +3,22 @@
     <channel>
         <title>islo.</title>
         <item>
+            <title>2.6.7</title>
+            <description><![CDATA[
+<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
+<h3>Türkçe</h3>
+<p>islo. 2.6.7'de hata düzeltmeleri ve genel düzeltmeler yapıldı.</p>
+<h3>English</h3>
+<p>islo. 2.6.7 brings bug fixes and general improvements.</p>
+]]></description>
+            <pubDate>Fri, 25 Dec 2026 13:26:38 +0300</pubDate>
+            <link>https://github.com/OzdmrYsn/islo</link>
+            <sparkle:version>38</sparkle:version>
+            <sparkle:shortVersionString>2.6.7</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.7/islo-2.6.7.zip" length="7966426" type="application/octet-stream" sparkle:edSignature="lPJBFbfThNJ74j7m6pYcQgba5ozVhAzLNJaq0cqWt+O/+9xhQn3Ir2lr5UlUaBwQWfHF1zirLn45m243LObBAw=="/>
+        </item>
+        <item>
             <title>2.6.6</title>
             <description><![CDATA[
 <style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
@@ -77,56 +93,6 @@
             <sparkle:shortVersionString>2.6.5</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.5/islo-2.6.5.zip" length="7933513" type="application/octet-stream" sparkle:edSignature="cy7Afzv/TxvIuYau5VZilR6amVsi9pLu6tYW0NU99V6K420pXKk0/w32vabYUEUIhWfQFtAeaoFsuBYtvbTZDA=="/>
-        </item>
-        <item>
-            <title>2.6.4</title>
-            <description><![CDATA[
-<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
-<h3>Türkçe</h3>
-<p>islo. 2.6.4 ekran görüntüsünü ⌘C ile kopyalamayı getirir ve baştan sona bir cila turudur.</p>
-<h4>Yenilikler</h4>
-<ul>
-<li><b>⌘C ile kopyala:</b> Ekran görüntüsü önizlemesi açıkken hangi uygulamada olursan ol ⌘C ekran görüntüsünü kopyalar; hem görüntünün kendisi hem dosyası panoya gider.</li>
-<li><b>Ekran seçimi:</b> Harici bir ekran bağlıyken islo.'nun menü çubuğunun ekranında mı yoksa MacBook ekranında mı duracağını Ayarlar › Genel › Ekran'dan seçebilirsin.</li>
-<li><b>Boştayken:</b> Görünür Ada ile Gizli Mini arasındaki seçim artık Ayarlar › Genel'de.</li>
-</ul>
-<h4>Düzeltmeler</h4>
-<ul>
-<li><b>Arama çentikte kalır:</b> Çalan bir arama ya da yanıt bekleyen bir AirDrop, başka bir uyarının altında kalmaz.</li>
-<li><b>Ajanlar takılı kalmaz:</b> Esc ile durdurulan, uzun süre sessiz kalan ya da terminali kapanan bir oturum artık "çalışıyor" görünmez; bir saati geçen süreler saatli yazılır.</li>
-<li><b>İlk açılış sakin:</b> Masaüstü ve İndirilenler izni tanıtım bitene kadar sorulmaz ve macOS'un izin penceresi ne için istendiğini söyler.</li>
-<li><b>Zamanlayıcı:</b> Kapatınca arkada çalışmaz, çıkışta odak bitiş kestirmesini çalıştırır, sayaç dönerken mod değiştirilemez.</li>
-<li><b>Bildirim ayarları:</b> Uygulamalar listesinde yalnızca gerçek uygulamalar görünür; Takvim kapalıyken Takvim sekmesi de gizlenir; Bildirimler sekmesine açılınca bildirimler okunmuş sayılır.</li>
-<li><b>Kısayol tuşu:</b> ⌥Space açılışta başka bir uygulamadaysa islo. onu birkaç saniyede bir yeniden dener.</li>
-<li><b>Türkçe:</b> Yüzdeler her yerde "%64", büyük harfler noktalı ("PAZARTESİ"), ondalıklar virgüllü ("0,15 sn") ve her yerde "sen" diye hitap eder.</li>
-</ul>
-<p><i>Ekran görüntüsünü ⌘C ile kopyalamak için Erişilebilirlik izni gerekir; izin yoksa önizleme yine sürükle-bırak ve Kopyala düğmesiyle çalışır.</i></p>
-<h3>English</h3>
-<p>islo. 2.6.4 brings ⌘C for screenshots and a polish pass across the app.</p>
-<h4>New</h4>
-<ul>
-<li><b>Copy with ⌘C:</b> While the screenshot preview is up, ⌘C in any app copies the screenshot, both the image itself and its file.</li>
-<li><b>Choose the display:</b> With an external display connected, pick whether islo. sits on the menu bar display or on the MacBook's own, in Settings › General › Display.</li>
-<li><b>When idle:</b> The choice between Visible Island and Hidden Mini now lives in Settings › General.</li>
-</ul>
-<h4>Fixes</h4>
-<ul>
-<li><b>Calls stay in the notch:</b> A ringing call or an AirDrop waiting for an answer is no longer covered by another alert.</li>
-<li><b>Agents don't get stuck:</b> A session stopped with Esc, quiet for a long time or whose terminal closed no longer shows as working; times past an hour show hours.</li>
-<li><b>A calm first launch:</b> Desktop and Downloads access isn't asked for until the welcome guide is done, and macOS's prompt says what it's for.</li>
-<li><b>Timer:</b> It stops when switched off, runs the focus-end shortcut when islo. quits, and its mode can't be switched mid-countdown.</li>
-<li><b>Notification settings:</b> The app list shows only real apps; the Calendar tab hides while Calendar is off; opening onto the Notifications tab marks them read.</li>
-<li><b>Shortcut:</b> If another app holds ⌥Space at launch, islo. keeps trying it every few seconds.</li>
-<li><b>Turkish:</b> Percentages read "%64" everywhere, capitals keep their dots, decimals use commas, and the app addresses you the same way throughout.</li>
-</ul>
-<p><i>Copying a screenshot with ⌘C needs Accessibility access; without it, the preview still works with drag and drop and its Copy button.</i></p>
-]]></description>
-            <pubDate>Mon, 30 Nov 2026 13:24:19 +0300</pubDate>
-            <link>https://github.com/OzdmrYsn/islo</link>
-            <sparkle:version>35</sparkle:version>
-            <sparkle:shortVersionString>2.6.4</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.4/islo-2.6.4.zip" length="7801714" type="application/octet-stream" sparkle:edSignature="tbS3EFZFWltytWN2CAFkgGvt1nX5wHlFcEtyQ5DJOJK5tykjFbKMKYbwINCT53eNTEgZigpc1+euuyquGGRgAg=="/>
         </item>
     </channel>
 </rss>
