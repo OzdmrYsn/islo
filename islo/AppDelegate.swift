@@ -72,6 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installDebugHooks()
         #endif
         AgentHub.shared.onEvent = { [weak self] event in self?.commandEchoManager.showAgent(event) }
+        UsageCounter.shared.start()
         updateManager.$availableVersion
             .compactMap { $0 }
             .removeDuplicates()
@@ -717,6 +718,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             focusTimerManager.toggle()
         case "timer-reset":
             focusTimerManager.reset()
+        case let command where command.hasPrefix("open-notification:"):
+            notificationMonitor.debugOpen(title: String(command.dropFirst("open-notification:".count)))
+        case let command where command.hasPrefix("open-whatsapp:"):
+            notificationMonitor.debugOpenWhatsApp(title: String(command.dropFirst("open-whatsapp:".count)))
         case "keep-awake":
             keepAwakeManager.toggle()
         case let command where command.hasPrefix("shelf-add:"):

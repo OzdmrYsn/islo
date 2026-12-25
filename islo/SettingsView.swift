@@ -348,6 +348,7 @@ struct SettingsView: View {
     @ObservedObject private var shortcutsManager = ShortcutsManager.shared
     var router: SettingsRouter?
     var onShowOnboarding: () -> Void = {}
+    @AppStorage(UsageCounter.enabledKey) private var countsMe = true
     @State private var selection: SettingsPage = .general
     /// The feature each list last showed, so its tab reopens there.
     @State private var lastAlert: Feature = .notifications
@@ -1258,7 +1259,7 @@ struct SettingsView: View {
     private func details(_ feature: Feature) -> String {
         switch feature {
         case .notifications:
-            text("Bildirime tıklayınca Bildirimler sekmesi açılır. islo. bildirimleri macOS'un ekranda gösterdiklerinden okur; bunun için yalnızca Erişilebilirlik izni gerekir.", "Click a notification to open the Notifications tab. islo. reads the notifications macOS shows on screen, so it only needs Accessibility access.")
+            text("Bildirime tıklayınca ilgili sohbet ya da içerik açılır; ekrandan kalktıysa Bildirim Merkezi bir an açılıp kapanabilir. islo. bildirimleri macOS'un ekranda gösterdiklerinden okur; bunun için yalnızca Erişilebilirlik izni gerekir.", "Click a notification to open its chat or content; if it has left the screen, Notification Center may open for a moment. islo. reads the notifications macOS shows on screen, so it only needs Accessibility access.")
         case .commandEcho:
             text("Kopyalama, ekran görüntüsü ve Caps Lock da aynı ince şeritle görünür. macOS'un kendi göstergesini gizlemek için Erişilebilirlik izni gerekir.", "Copying, screenshots and Caps Lock show in the same slim bar. Hiding macOS's own indicator needs Accessibility access.")
         case .calendar:
@@ -1530,6 +1531,15 @@ struct SettingsView: View {
                 divider
                 row(text("Sormadan kur", "Install without asking"), subtitle: text("Yeni sürümü arka planda indirir ve kurar.", "Downloads and installs new versions in the background.")) {
                     switchControl(automaticUpdatesBinding)
+                }
+            }
+
+            group(
+                text("Gizlilik", "Privacy"),
+                footer: text("islo. günde bir kez GitHub'dan küçük, boş bir dosya indirir; yalnızca indirme sayısı artar. Kimliğin, ayarların ya da neyi kullandığın gönderilmez.", "Once a day islo. downloads a tiny empty file from GitHub; only the download count goes up. Who you are, your settings and what you use are never sent.")
+            ) {
+                row(text("Kullanıcı sayımına katıl", "Be counted as a user"), subtitle: text("Kaç kişinin islo. kullandığını anonim olarak gösterir.", "Shows, anonymously, how many people use islo.")) {
+                    switchControl($countsMe)
                 }
             }
 

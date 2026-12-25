@@ -1396,6 +1396,10 @@ final class NotificationMonitor: ObservableObject {
     /// A ringing call is read here too, so it must not wait behind
     /// background work.
     private let scanQueue = DispatchQueue(label: "islo.notifications", qos: .userInitiated)
+    /// Opening a notification waits for Notification Center's animations,
+    /// which mustn't hold up the scans.
+    private let openQueue = DispatchQueue(label: "islo.notifications.open", qos: .userInitiated)
+    private var openingSince: Date?
     private var timer: Timer?
     private var isScanning = false
     private var needsRescan = false
@@ -1506,7 +1510,42 @@ final class NotificationMonitor: ObservableObject {
         unreadCount = min(unreadCount, items.count)
     }
 
-    func openApplication(for item: CapturedNotification) {
+    /// Opens what the notification is about (its chat, its mail), not just
+    /// the app. Only macOS's own copy of it knows where it leads, so that is
+    /// pressed: the banner while it is up, otherwise its entry in
+    /// Notification Center, which opens for a moment. WhatsApp's chats are
+    /// picked in WhatsApp. Without any of these, the app comes forward.
+    func open(_ item: CapturedNotification) {
+        guard !isOpeningNotification else { return }
+        guard AXIsProcessTrusted(), let pid = notificationCenterPID else {
+            openApplication(for: item)
+            return
+        }
+        isOpeningNotification = true
+        openQueue.async { [weak self] in
+            var route = Self.pressLiveBanner(item, processIdentifier: pid)
+            if route == nil, item.appName == "WhatsApp" {
+                // WhatsApp clears its own entries from Notification Center,
+                // so its chat is picked in its list instead.
+                DispatchQueue.main.sync { self?.openApplication(for: item) }
+                route = WhatsAppChat.open(item) ? "WhatsApp chat" : "WhatsApp only"
+            } else if route == nil {
+                route = Self.pressInNotificationCenter(item, processIdentifier: pid)
+            }
+            notificationLog.notice("Opened a notification: \(route ?? "app only", privacy: .public)")
+            Task { @MainActor [route] in
+                self?.isOpeningNotification = false
+                if route == nil { self?.openApplication(for: item) }
+            }
+        }
+    }
+
+    private var isOpeningNotification: Bool {
+        get { openingSince.map { Date().timeIntervalSince($0) < 6 } ?? false }
+        set { openingSince = newValue ? Date() : nil }
+    }
+
+    private func openApplication(for item: CapturedNotification) {
         guard let bundleIdentifier = item.bundleIdentifier,
               let url = NSWorkspace.shared.urlForApplication(
                 withBundleIdentifier: bundleIdentifier
@@ -2154,6 +2193,154 @@ final class NotificationMonitor: ObservableObject {
         return nil
     }
 
+    // MARK: Opening a notification
+
+    nonisolated private static func pressLiveBanner(_ item: CapturedNotification, processIdentifier pid: pid_t) -> String? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.5)
+        guard let banner = match(item, in: application), !isStack(banner), pressElement(banner) else { return nil }
+        return "banner"
+    }
+
+    /// How it was opened, or nil when macOS no longer has it.
+    nonisolated private static func pressInNotificationCenter(_ item: CapturedNotification, processIdentifier pid: pid_t) -> String? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.5)
+        // Notification Center opens only on a real click on the clock.
+        guard clickMenuBarClock() else { return nil }
+        guard wait(upTo: 2, for: { isCenterOpen(application) }) else { return nil }
+        // Its list fills in a moment after the panel is there.
+        _ = wait(upTo: 0.6) { !listedBanners(application).isEmpty }
+        var target = match(item, in: application)
+        if target.map(isStack) ?? true {
+            // An app's notifications sit in a stack; the first press opens
+            // it up, and then each one can be pressed.
+            let stacks = listedBanners(application).filter {
+                isStack($0) && banner(from: $0)?.appName == item.appName
+            }
+            for stack in stacks where pressElement(stack) {
+                _ = wait(upTo: 1) { match(item, in: application).map { !isStack($0) } ?? false }
+                target = match(item, in: application)
+                if let target, !isStack(target) { break }
+            }
+        }
+        if let target, !isStack(target), pressElement(target) { return "Notification Center" }
+        // Not there any more: leave the panel closed, as it was.
+        if isCenterOpen(application) { _ = clickMenuBarClock() }
+        return nil
+    }
+
+    /// The very notification, or else another one with the same title from
+    /// the same app: for a message that is the same chat.
+    nonisolated private static func match(_ item: CapturedNotification, in application: AXUIElement) -> AXUIElement? {
+        let title = item.title.withoutDirectionMarks
+        let candidates = listedBanners(application).compactMap { element -> (AXUIElement, RawBanner)? in
+            guard let banner = banner(from: element), banner.appName == item.appName else { return nil }
+            return (element, banner)
+        }
+        let exact = candidates.filter {
+            $0.1.title.withoutDirectionMarks == title && $0.1.subtitle == item.subtitle && $0.1.body == item.body
+        }
+        if let found = exact.first(where: { !isStack($0.0) }) ?? exact.first { return found.0 }
+        guard !title.isEmpty else { return nil }
+        let sameTitle = candidates.filter { $0.1.title.withoutDirectionMarks == title }
+        return (sameTitle.first { !isStack($0.0) } ?? sameTitle.first)?.0
+    }
+
+    nonisolated private static func listedBanners(_ application: AXUIElement) -> [AXUIElement] {
+        var found: [AXUIElement] = []
+        func collect(_ element: AXUIElement, _ depth: Int) {
+            guard depth < 10 else { return }
+            if (string(element, kAXSubroleAttribute) ?? "").hasPrefix("AXNotificationCenter") {
+                found.append(element)
+                return
+            }
+            children(of: element).forEach { collect($0, depth + 1) }
+        }
+        for window in children(of: application)
+        where string(window, kAXSubroleAttribute) == "AXSystemDialog" { collect(window, 0) }
+        return found
+    }
+
+    nonisolated private static func isStack(_ element: AXUIElement) -> Bool {
+        (string(element, kAXSubroleAttribute) ?? "").hasSuffix("Stack")
+    }
+
+    nonisolated private static func pressElement(_ element: AXUIElement) -> Bool {
+        // Notification Center answers "failure" for presses that worked.
+        let result = AXUIElementPerformAction(element, kAXPressAction as CFString)
+        return result == .success || result == .failure
+    }
+
+    nonisolated private static func isCenterOpen(_ application: AXUIElement) -> Bool {
+        var scan = BannerScan()
+        for window in children(of: application)
+        where string(window, kAXSubroleAttribute) == "AXSystemDialog" {
+            collectBanners(in: window, depth: 0, into: &scan)
+        }
+        return scan.isCenterOpen
+    }
+
+    nonisolated private static func wait(upTo seconds: TimeInterval, for condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if condition() { return true }
+            Thread.sleep(forTimeInterval: 0.08)
+        }
+        return condition()
+    }
+
+    /// Clicks the menu bar clock and puts the pointer back. False when the
+    /// clock can't be found or the menu bar is hidden (full screen).
+    nonisolated private static func clickMenuBarClock() -> Bool {
+        func clock(in element: AXUIElement, depth: Int) -> AXUIElement? {
+            if string(element, kAXIdentifierAttribute) == "com.apple.menuextra.clock" { return element }
+            guard depth < 6 else { return nil }
+            for child in children(of: element) {
+                if let found = clock(in: child, depth: depth + 1) { return found }
+            }
+            return nil
+        }
+        // MenuBarAgent draws it on macOS 27, Control Center before that.
+        for owner in ["com.apple.MenuBarAgent", "com.apple.controlcenter"] {
+            guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: owner).first?.processIdentifier else { continue }
+            let application = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(application, 0.5)
+            var bar: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(application, "AXExtrasMenuBar" as CFString, &bar) == .success,
+                  let bar, CFGetTypeID(bar) == AXUIElementGetTypeID(),
+                  let clock = clock(in: bar as! AXUIElement, depth: 0) else { continue }
+            var positionValue: CFTypeRef?
+            var sizeValue: CFTypeRef?
+            var origin = CGPoint.zero
+            var size = CGSize.zero
+            guard AXUIElementCopyAttributeValue(clock, kAXPositionAttribute as CFString, &positionValue) == .success,
+                  AXUIElementCopyAttributeValue(clock, kAXSizeAttribute as CFString, &sizeValue) == .success,
+                  let positionValue, CFGetTypeID(positionValue) == AXValueGetTypeID(),
+                  let sizeValue, CFGetTypeID(sizeValue) == AXValueGetTypeID(),
+                  AXValueGetValue(positionValue as! AXValue, .cgPoint, &origin),
+                  AXValueGetValue(sizeValue as! AXValue, .cgSize, &size),
+                  size.width > 0, let pointer = CGEvent(source: nil)?.location else { return false }
+            let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
+            // On screen, at the very top of a display: the menu bar itself.
+            var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+            var count: UInt32 = 0
+            CGGetActiveDisplayList(16, &displays, &count)
+            guard displays.prefix(Int(count)).contains(where: {
+                let bounds = CGDisplayBounds($0)
+                return bounds.contains(point) && point.y - bounds.minY < 40
+            }) else { return false }
+            for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+                CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?
+                    .post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: 0.03)
+            }
+            CGWarpMouseCursorPosition(pointer)
+            return true
+        }
+        return false
+    }
+
     nonisolated private static func press(
         _ action: NotificationAction,
         onBanner identifier: String,
@@ -2187,6 +2374,23 @@ final class NotificationMonitor: ObservableObject {
     }
 
     #if DEBUG
+    /// Debug builds: clicks a pretend WhatsApp message, long off screen.
+    func debugOpenWhatsApp(title: String) {
+        open(CapturedNotification(
+            id: "debug-open", appName: "WhatsApp", bundleIdentifier: WhatsAppCall.bundleIdentifier,
+            title: title, subtitle: "", body: "", date: Date().addingTimeInterval(-300)
+        ))
+    }
+
+    /// Debug builds: opens the newest notification with this title.
+    func debugOpen(title: String) {
+        guard let item = items.first(where: { $0.title == title }) else {
+            notificationLog.notice("Debug open: no such notification")
+            return
+        }
+        open(item)
+    }
+
     private var debugRequestActive = false
     /// Debug builds: read banners from a stand-in process instead of
     /// Notification Center (0 goes back to the real one).
@@ -2446,17 +2650,88 @@ enum WhatsAppCall {
         return CGRect(origin: origin, size: size)
     }
 
-    private nonisolated static func children(_ element: AXUIElement) -> [AXUIElement] {
+    fileprivate nonisolated static func children(_ element: AXUIElement) -> [AXUIElement] {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success else { return [] }
         return value as? [AXUIElement] ?? []
     }
 
-    private nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
+    fileprivate nonisolated static func string(_ element: AXUIElement, _ attribute: String) -> String? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
         return value as? String
     }
+}
+
+/// Picks a chat in WhatsApp's own list. Each row is described by the chat's
+/// name, followed by ", 3 okunmamış mesaj" while it has unread messages.
+/// Recorded from WhatsApp 26.49.
+enum WhatsAppChat {
+    /// Runs off the main thread: WhatsApp may still be starting.
+    nonisolated static func open(_ item: CapturedNotification) -> Bool {
+        let deadline = Date().addingTimeInterval(4)
+        var triedChatsTab = false
+        var triedAllFilter = false
+        repeat {
+            if let pid = NSRunningApplication.runningApplications(withBundleIdentifier: WhatsAppCall.bundleIdentifier).first?.processIdentifier {
+                let application = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(application, 0.5)
+                if let list = find("ChatListView_TableView", in: application) {
+                    if let row = row(for: item, in: list) {
+                        return AXUIElementPerformAction(row, kAXPressAction as CFString) == .success
+                    }
+                    // A filter (unread, groups) can leave the chat out.
+                    if !triedAllFilter, let all = find("ChatListFilterAction_All", in: list) {
+                        triedAllFilter = true
+                        AXUIElementPerformAction(all, kAXPressAction as CFString)
+                    }
+                } else if !triedChatsTab, let tab = find("SidebarButton_Chats", in: application) {
+                    // On calls or updates instead of the chats.
+                    triedChatsTab = true
+                    AXUIElementPerformAction(tab, kAXPressAction as CFString)
+                }
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        } while Date() < deadline
+        return false
+    }
+
+    /// Only a chat with exactly this name; with two of the same name, the
+    /// one showing the message. Never a guess at someone else's chat.
+    private nonisolated static func row(for item: CapturedNotification, in list: AXUIElement) -> AXUIElement? {
+        let rows = WhatsAppCall.children(list)
+        // The chat is the title; a group's can be in the subtitle.
+        let names = [item.title, item.subtitle].map(\.withoutDirectionMarks).filter { !$0.isEmpty }
+        let matches = names.flatMap { name in rows.filter { isRow($0, named: name) } }
+        guard matches.count > 1 else { return matches.first }
+        let body = item.body.withoutDirectionMarks
+        let showing = matches.filter {
+            !body.isEmpty && (WhatsAppCall.string($0, kAXValueAttribute) ?? "").contains(body.prefix(30))
+        }
+        if let found = showing.first { return found }
+        let titled = rows.filter { isRow($0, named: item.title.withoutDirectionMarks) }
+        return titled.count == 1 ? titled.first : nil
+    }
+
+    private nonisolated static func isRow(_ row: AXUIElement, named name: String) -> Bool {
+        let label = (WhatsAppCall.string(row, kAXDescriptionAttribute) ?? "").withoutDirectionMarks
+        if label == name { return true }
+        guard label.hasPrefix(name + ", ") else { return false }
+        return label.dropFirst(name.count + 2).withoutLeadingMarks.first?.isNumber == true
+    }
+
+    private nonisolated static func find(_ identifier: String, in element: AXUIElement, depth: Int = 0) -> AXUIElement? {
+        if WhatsAppCall.string(element, kAXIdentifierAttribute) == identifier { return element }
+        guard depth < 12 else { return nil }
+        for child in WhatsAppCall.children(element) {
+            if let found = find(identifier, in: child, depth: depth + 1) { return found }
+        }
+        return nil
+    }
+}
+
+private extension Substring {
+    var withoutLeadingMarks: Substring { drop { !$0.isLetter && !$0.isNumber } }
 }
 
 enum FocusTimerMode: String, CaseIterable, Identifiable {

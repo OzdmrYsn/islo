@@ -3114,7 +3114,9 @@ struct DynamicNotchView: View {
         let rowShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
         return Button {
-            notificationMonitor.openApplication(for: item)
+            // Out of the way of what is about to open.
+            closeOpenNotch()
+            notificationMonitor.open(item)
         } label: {
             HStack(spacing: 10) {
                 notificationAppIcon(item)
@@ -4240,10 +4242,16 @@ struct DynamicNotchView: View {
             }
             }
             .contentShape(Rectangle())
-            .onTapGesture(perform: openNotifications)
+            .onTapGesture {
+                // The message itself when it is shown; the list for a count.
+                guard showsContent else { return openNotifications() }
+                notificationMonitor.markAllRead()
+                dismissEcho()
+                notificationMonitor.open(item)
+            }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isButton)
-            .accessibilityHint(Text(localized("Bildirimleri açar", "Opens notifications")))
+            .accessibilityHint(Text(showsContent ? localized("Bildirimi açar", "Opens the notification") : localized("Bildirimleri açar", "Opens notifications")))
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
