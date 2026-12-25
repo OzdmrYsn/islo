@@ -3,6 +3,34 @@
     <channel>
         <title>islo.</title>
         <item>
+            <title>2.6.6</title>
+            <description><![CDATA[
+<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
+<h3>Türkçe</h3>
+<p>islo. 2.6.6 ile bildirime tıklayınca doğrudan ilgili sohbet açılıyor.</p>
+<h4>Yenilikler</h4>
+<ul>
+<li><b>Bildirimden sohbete:</b> Çentikte beliren bir mesaja tıklayınca sadece uygulama değil, o kişinin sohbeti açılır. Bildirimler sekmesinden sonradan tıkladığında da çalışır.</li>
+<li><b>Anonim kullanıcı sayımı:</b> Kaç kişinin islo. kullandığını görebilmek için uygulama günde bir kez GitHub'dan küçük bir dosya indirir. Yalnızca indirme sayısı artar; kimliğin, ayarların ya da neyi kullandığın gönderilmez. Ayarlar › Hakkında › "Kullanıcı sayımına katıl"dan kapatabilirsin.</li>
+</ul>
+<p><i>Eski bir bildirime tıkladığında Bildirim Merkezi bir an açılıp kapanabilir. Bildirim silinmişse ya da WhatsApp sohbeti listede bulunamazsa yalnızca uygulama açılır.</i></p>
+<h3>English</h3>
+<p>With islo. 2.6.6, clicking a notification takes you straight to its chat.</p>
+<h4>New</h4>
+<ul>
+<li><b>From notification to chat:</b> Clicking a message in the notch opens that person's chat, not just the app. It works later from the Notifications tab too.</li>
+<li><b>Anonymous user count:</b> To know how many people use islo., the app downloads a tiny file from GitHub once a day. Only the download count goes up; who you are, your settings and what you use are never sent. Turn it off in Settings › About › "Be counted as a user".</li>
+</ul>
+<p><i>Clicking an older notification may open Notification Center for a moment. If the notification was cleared, or the WhatsApp chat isn't found in its list, only the app opens.</i></p>
+]]></description>
+            <pubDate>Fri, 25 Dec 2026 13:07:48 +0300</pubDate>
+            <link>https://github.com/OzdmrYsn/islo</link>
+            <sparkle:version>37</sparkle:version>
+            <sparkle:shortVersionString>2.6.6</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.6/islo-2.6.6.zip" length="7983530" type="application/octet-stream" sparkle:edSignature="edRhMPwjw43C0FJFzfCpyGgvADF3+9XRDycAbiSFPDn2KqT41etWaB+xVZvzUwbPO8+dpAoCPrpvkdF9UtT8AA=="/>
+        </item>
+        <item>
             <title>2.6.5</title>
             <description><![CDATA[
 <style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
@@ -99,38 +127,6 @@
             <sparkle:shortVersionString>2.6.4</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
             <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.4/islo-2.6.4.zip" length="7801714" type="application/octet-stream" sparkle:edSignature="tbS3EFZFWltytWN2CAFkgGvt1nX5wHlFcEtyQ5DJOJK5tykjFbKMKYbwINCT53eNTEgZigpc1+euuyquGGRgAg=="/>
-        </item>
-        <item>
-            <title>2.6.3</title>
-            <description><![CDATA[
-<style>body{font:13px -apple-system,sans-serif;line-height:1.45}h3{margin:14px 0 4px}h4{margin:10px 0 2px}ul{padding-left:18px;margin:4px 0}</style>
-<h3>Türkçe</h3>
-<p>islo. 2.6.3 açık çentiğin kendiliğinden kapanmasını ve Uyanık Tut'u düzeltir.</p>
-<h4>Düzeltmeler</h4>
-<ul>
-<li><b>Çentik kendiliğinden kapanıyor:</b> bir bildirime ya da uyarıya tıklayarak, rafa dosya bırakarak ya da tıklayarak açtığın çentik, işaretçi üzerinden ayrılınca artık kapanıyor. Önceden açık kalıyor ve ˄ düğmesini bekliyordu.</li>
-<li><b>Başka yere tıklayınca kapanır:</b> başka bir uygulamaya tıkladığında açık çentik her açılma ayarında kapanır, “Yalnızca tıklayınca” dahil.</li>
-<li><b>Takılı kalan uyarı yok:</b> işaretçinin üzerinde durduğu bir uyarı, işaretçi ayrılınca kapanır; macOS bunu islo.'ya bildirmeyi kaçırsa da.</li>
-<li><b>Uyanık Tut ve Wi-Fi:</b> Uyanık Tut artık macOS'tan ağı da açık tutmasını istiyor; ekran kararsa da Wi-Fi bağlı kalır.</li>
-</ul>
-<p><i>Kapağı kapatırsan macOS Mac'i yine uyutur (şarja ve harici ekrana bağlıyken hariç) ve Wi-Fi o zaman kopar; bunu hiçbir uygulama yönetici izni olmadan engelleyemez. Kısayolla açtığın çentik, işaretçi hiç üzerine gelmediyse başka yere tıklayana ya da kısayola yeniden basana kadar açık kalır.</i></p>
-<h3>English</h3>
-<p>islo. 2.6.3 makes the open notch close on its own and fixes Keep Awake.</p>
-<h4>Fixes</h4>
-<ul>
-<li><b>The notch closes by itself:</b> opened from a notification or an alert, by dropping a file on the shelf, or with a click, the notch now closes once the pointer leaves it. Before, it stayed open until you pressed ˄.</li>
-<li><b>Click elsewhere to close:</b> clicking another app closes the open notch with every opening setting, “Only on click” too.</li>
-<li><b>No more stuck alerts:</b> an alert the pointer rested on goes away once the pointer leaves, even if macOS misses telling islo.</li>
-<li><b>Keep Awake and Wi-Fi:</b> Keep Awake now also asks macOS to keep the network up, so the Wi-Fi stays connected while the display is off.</li>
-</ul>
-<p><i>Closing the lid still puts your Mac to sleep (unless it's plugged in with an external display), and the Wi-Fi drops then; no app can prevent that without an administrator's help. When you open the notch with the shortcut and the pointer never goes over it, it stays open until you click elsewhere or press the shortcut again.</i></p>
-]]></description>
-            <pubDate>Sat, 28 Nov 2026 02:54:50 +0300</pubDate>
-            <link>https://github.com/OzdmrYsn/islo</link>
-            <sparkle:version>34</sparkle:version>
-            <sparkle:shortVersionString>2.6.3</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <enclosure url="https://github.com/OzdmrYsn/islo/releases/download/v2.6.3/islo-2.6.3.zip" length="7715830" type="application/octet-stream" sparkle:edSignature="IWFAnloPEjo6KMxdmc52OBPYPFqiMjp2uPuJHSyZSeImfNcleLb/mLbryoHN0q65CyXoyMk4DSpCwPdV1/MLDA=="/>
         </item>
     </channel>
 </rss>
