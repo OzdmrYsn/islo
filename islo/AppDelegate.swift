@@ -72,7 +72,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installDebugHooks()
         #endif
         AgentHub.shared.onEvent = { [weak self] event in self?.commandEchoManager.showAgent(event) }
-        UsageCounter.shared.start()
         updateManager.$availableVersion
             .compactMap { $0 }
             .removeDuplicates()
