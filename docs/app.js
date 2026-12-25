@@ -355,11 +355,37 @@ function openNotch() {
   stopStory();
   clearTimeout(flashTimer);
   setState('dash');
+  playNotchLyrics();
+}
+
+/* The open notch sings along too. */
+const notchLyrics = $('.sn-lyrics', notch);
+let notchLyricTimer = null;
+let notchLyric = 0;
+function renderNotchLyric(animate) {
+  const lines = lyricLines[language];
+  $('b', notchLyrics).textContent = lines[notchLyric % lines.length];
+  $('small', notchLyrics).textContent = lines[(notchLyric + 1) % lines.length];
+  if (!animate) return;
+  notchLyrics.classList.remove('swap');
+  void notchLyrics.offsetWidth;
+  notchLyrics.classList.add('swap');
+}
+function playNotchLyrics() {
+  clearInterval(notchLyricTimer);
+  renderNotchLyric(false);
+  if (reduceMotion) return;
+  notchLyricTimer = setInterval(() => {
+    if ($('.nd-play', notch).classList.contains('is-paused')) return;
+    notchLyric += 1;
+    renderNotchLyric(true);
+  }, 2600);
 }
 
 function closeNotch() {
   if (!isOpen) return;
   isOpen = false;
+  clearInterval(notchLyricTimer);
   showBase();
 }
 
@@ -373,9 +399,11 @@ if (canHover) {
 notch.addEventListener('click', (event) => {
   if (event.target.closest('.nd-close')) { closeNotch(); event.stopPropagation(); return; }
   if (event.target.closest('.nd-play')) return;
+  if (event.target.closest('.sn-tab')) { closeNotch(); return; }
   if (!isOpen) openNotch();
 });
 notch.addEventListener('keydown', (event) => {
+  if (event.target !== notch && event.key !== 'Escape') return;
   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); isOpen ? closeNotch() : openNotch(); }
   if (event.key === 'Escape') closeNotch();
 });
@@ -453,7 +481,7 @@ if (!reduceMotion) {
 const dash = $('#dash');
 const dashWrap = $('#dashWrap');
 const screen = $('.device-screen');
-const tabs = $$('.d-tab');
+const tabs = $$('.d-tab', dash);
 const tabOrder = tabs.map((tab) => tab.dataset.tab);
 let autoTab = !reduceMotion;
 let tabTimer = null;
@@ -562,7 +590,7 @@ tabs.forEach((tab) => {
 
 function fitDash() {
   const width = screen.clientWidth;
-  const scale = Math.min(1.3, (width * 0.76) / 780);
+  const scale = Math.min(1.3, (width * 0.76) / 752);
   dashWrap.style.setProperty('--s', scale.toFixed(4));
 }
 new ResizeObserver(fitDash).observe(screen);

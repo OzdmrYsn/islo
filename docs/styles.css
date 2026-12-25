@@ -186,7 +186,12 @@ em {
 .site-notch[data-state="notification"] { --w: 470px; --h: 84px; --r: 22px; }
 .site-notch[data-state="screenshot"] { --w: 480px; --h: 128px; --r: 26px; }
 .site-notch[data-state="drop"] { --w: 312px; --h: 140px; --r: 26px; }
-.site-notch[data-state="dash"] { --w: 600px; --h: 236px; --r: 28px; cursor: default; }
+.site-notch[data-state="dash"] { --w: 752px; --h: 244px; --r: 28px; cursor: default; }
+.site-notch[data-state="dash"]::before,
+.site-notch[data-state="dash"]::after { width: 14px; height: 14px; }
+.site-notch[data-state="dash"]::before { left: -14px; background: radial-gradient(circle at 0 100%, transparent 13.5px, #000 14px); }
+.site-notch[data-state="dash"]::after { right: -14px; background: radial-gradient(circle at 100% 100%, transparent 13.5px, #000 14px); }
+.site-notch[data-state="dash"] .notch-lens { opacity: 0; }
 
 /* The halo from the app's Command Echo: light outside the silhouette. */
 .site-notch[data-state="volume"],
@@ -525,9 +530,6 @@ em {
   background: rgba(255, 255, 255, 0.35);
 }
 
-/* Compact dashboard, revealed from the top. */
-.nl-dash { padding: 0 22px 18px; display: flex; flex-direction: column; }
-.nd-top { height: 38px; display: flex; align-items: center; justify-content: space-between; }
 .nd-pill {
   display: inline-flex;
   align-items: center;
@@ -539,49 +541,40 @@ em {
   font-weight: 600;
 }
 .nd-pill svg { width: 12px; height: 12px; }
-.nd-close {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.1);
-  cursor: pointer;
+
+/* The open notch. Its cards and controls are the showcase's (.d-*, .m-*). */
+.nl-dash { overflow: hidden; border-radius: 0 0 var(--r) var(--r); font-size: 11px; }
+.nl-dash::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(20deg, rgba(var(--accent-rgb), 0.42), rgba(var(--accent-rgb), 0.14) 45%, transparent 80%);
+  -webkit-mask: linear-gradient(180deg, transparent 0 12%, #000 60%);
+  mask: linear-gradient(180deg, transparent 0 12%, #000 60%);
 }
-.nd-close svg { width: 12px; height: 12px; }
-.nd-body { flex: 1; display: grid; grid-template-columns: 1fr 170px; gap: 12px; margin-top: 8px; }
-.nd-card {
-  border-radius: 18px;
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05));
-  border: 0.5px solid rgba(255, 255, 255, 0.08);
-  padding: 14px;
-}
-.nd-media { display: flex; align-items: center; gap: 12px; }
-.nd-track { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: rgba(255, 255, 255, 0.55); }
-.nd-track strong { font-size: 14px; color: #fff; }
-.nd-status { display: flex; align-items: center; gap: 5px; font-size: 8.5px; font-weight: 700; letter-spacing: 0.11em; color: var(--accent); }
-.nd-weather { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; font-size: 11px; font-weight: 600; color: #fff; }
-.nd-weather svg { width: 13px; height: 13px; }
-.nd-weather small { font-size: 9px; font-weight: 500; color: rgba(255, 255, 255, 0.5); }
-.nd-progress { margin-top: 8px; height: 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
-.nd-progress i { display: block; height: 100%; width: 40%; background: #fff; border-radius: 3px; animation: progress 9s linear infinite; }
-@keyframes progress { from { width: 18%; } to { width: 92%; } }
-.nd-play {
-  width: 38px;
-  height: 38px;
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 50%;
-  background: #fff;
-  color: #000;
-  cursor: pointer;
-  flex: none;
-}
-.nd-play svg { width: 15px; height: 15px; }
-.nd-day { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: rgba(255, 255, 255, 0.55); }
-.nd-day strong { font-size: 22px; color: #fff; }
+.sn-body { position: absolute; inset: 48px 12px 16px; display: flex; gap: 14px; }
+.sn-tab:hover { background: rgba(255, 255, 255, 0.1); }
+.nl-dash button.d-round { border: 0; padding: 0; cursor: pointer; }
+.nl-dash button.c-play { border: 0; padding: 0; cursor: pointer; }
+.q-btn.sn-quote { background: var(--accent); color: #fff; cursor: inherit; }
+.nl-dash .q-btn svg { width: 13px; height: 13px; }
+.nl-dash .d-tab svg { width: 15px; height: 15px; }
+.nl-dash .d-round svg { width: 14px; height: 14px; }
+.nl-dash .m-controls { gap: 9px; }
+.nl-dash .m-controls .c-mode { width: 14px; height: 14px; }
+.nl-dash .m-controls .c-skip { width: 19px; height: 19px; margin: 0 1px; }
+.nl-dash .m-controls .c-vol { width: 13px; height: 13px; }
+.nl-dash .c-play svg { width: 16px; height: 16px; }
+.nl-dash .out-btn { cursor: inherit; }
+.nl-dash .out-btn svg { width: 16px; height: 16px; }
+.nl-dash .ev b { font-size: 11px; }
+.nl-dash .ev small { font-size: 9px; }
+.nl-dash .now-ico:not(.plain) svg { width: 15px; height: 15px; }
+.nl-dash .qa svg { width: 16px; height: 16px; }
+.sn-more { transform: rotate(180deg); opacity: 0.5; }
+.wx .sn-more { width: 9px; height: 9px; }
+.now-ico.plain { background: none; }
+.now-ico.plain svg { width: 19px; height: 19px; }
 .eyebrow-red { font-size: 9px; font-weight: 700; letter-spacing: 0.12em; color: #ff5a52; }
 
 /* -------------------------------------------------------------------- Hero */
@@ -787,7 +780,7 @@ h3 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
   position: absolute;
   top: 0;
   left: 50%;
-  width: 780px;
+  width: 752px;
   height: 244px;
   transform: translateX(-50%) scale(var(--s, 1));
   transform-origin: top center;
@@ -795,7 +788,7 @@ h3 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
 
 .dash {
   position: relative;
-  width: 780px;
+  width: 752px;
   height: 244px;
   border-radius: 0 0 28px 28px;
   background: #000;
@@ -879,7 +872,7 @@ h3 { margin: 0; font-size: 20px; letter-spacing: -0.02em; }
 .d-pane {
   position: absolute;
   z-index: 1;
-  inset: 48px 26px 16px;
+  inset: 48px 12px 16px;
   display: none;
 }
 .dash[data-tab="home"] [data-pane="home"],
@@ -1866,9 +1859,6 @@ details p { margin: 0 0 20px; color: var(--muted); }
   .tp-body { grid-template-columns: 1fr; }
   .ring-card { display: none; }
   .wn-card { padding: 28px; }
-  .site-notch[data-state="dash"] { --h: 220px; }
-  .nd-body { grid-template-columns: 1fr; }
-  .nd-day { display: none; }
   .nl-body { white-space: normal; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; }
 }
 
@@ -1888,7 +1878,7 @@ details p { margin: 0 0 20px; color: var(--muted); }
   .site-notch[data-state="ready"] { --w: 252px; }
   .site-notch[data-state="notification"] { --w: 346px; }
   .site-notch[data-state="drop"] { --w: 286px; }
-  .site-notch[data-state="dash"] { --w: 360px; --h: 214px; }
+  .site-notch[data-state="dash"] { --w: 380px; }
   .site-notch[data-state="countdown"],
   .site-notch[data-state="privacy"],
   .site-notch[data-state="agentwork"],
@@ -2089,4 +2079,18 @@ button.dl-open, button.ag-deny { cursor: pointer; }
   .moment-wide .mini-stage { width: auto; height: 170px; margin-bottom: 8px; }
   .mini-notch.mn-agent { width: 88%; }
   .nl-agent { padding: 0 12px; }
+}
+
+/* Too narrow for both cards: the song keeps the room. */
+@media (max-width: 780px) {
+  .sn-body .d-side,
+  .sn-tab,
+  .nl-dash .d-housing { display: none; }
+  .nl-dash .d-nav { grid-template-columns: 1fr auto; padding: 0 6px; }
+  .nl-dash .d-tabs { justify-self: start; }
+}
+@media (max-width: 480px) {
+  .nl-dash .src-cap,
+  .nl-dash .c-vol,
+  .nl-dash .thin.vol { display: none; }
 }

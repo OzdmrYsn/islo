@@ -20,7 +20,7 @@
     button { font:inherit; font-size:13px; font-weight:600; color:var(--text); background:#1d1d22; border:1px solid var(--line); border-radius:99px; padding:7px 14px; cursor:pointer; }
     button:focus-visible, .bar:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
     #stamp, .note { color:var(--muted); font-size:13px; }
-    .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:12px; }
+    .tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-bottom:12px; }
     .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; margin-bottom:12px; }
     .tiles .card { margin:0; }
     .tile b { display:block; font-size:36px; line-height:1.15; letter-spacing:-.03em; }
@@ -40,41 +40,58 @@
     th:not(:first-child), td:not(:first-child) { text-align:right; }
     summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:12px; }
     #error { border-color:#e5484d; }
+    #login { max-width:340px; margin:14vh auto 0; }
+    #login img { width:48px; height:48px; display:block; margin-bottom:14px; }
+    #login label { display:block; font-size:13px; color:var(--muted); margin-top:14px; }
+    #login input { width:100%; margin-top:5px; padding:10px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.18); background:#0a0a0c; color:var(--text); font:inherit; font-size:16px; }
+    #login input:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+    #login button { width:100%; margin-top:20px; padding:10px; font-size:15px; background:#2468dc; border-color:transparent; }
+    #login p { color:#ff8589; font-size:13px; margin:12px 0 0; min-height:20px; }
     [hidden] { display:none !important; }
-    @media (max-width:720px) { .tiles { grid-template-columns:1fr 1fr; } }
+    @media (max-width:560px) { .tiles { grid-template-columns:1fr; } }
   </style>
 </head>
 <body>
-<main>
+<main id="login" hidden>
+  <form class="card">
+    <img src="../assets/islo-icon.png" alt="">
+    <h1>islo. paneli</h1>
+    <label>Kullanıcı adı<input id="user" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>Şifre<input id="pass" type="password" autocomplete="current-password" required></label>
+    <button type="submit">Giriş yap</button>
+    <p id="wrong" role="alert"></p>
+  </form>
+</main>
+<main id="panel" hidden>
   <header>
     <img src="../assets/islo-icon.png" alt="">
     <h1>islo. paneli</h1>
     <span id="stamp">Yükleniyor…</span>
     <button id="reload" type="button">Yenile</button>
+    <button id="leave" type="button">Çıkış</button>
   </header>
   <div class="card" id="error" role="alert" hidden></div>
   <section class="tiles" aria-label="Aktif kullanıcılar">
-    <div class="card tile"><span>Bugün</span><b id="day">–</b><small id="dayNote">aktif kullanıcı</small></div>
-    <div class="card tile"><span>Bu hafta</span><b id="week">–</b><small id="weekNote">aktif kullanıcı</small></div>
-    <div class="card tile"><span>Bu ay</span><b id="month">–</b><small id="monthNote">aktif kullanıcı</small></div>
-    <div class="card tile"><span>Toplam kurulum</span><b id="new">–</b><small>sayım başladığından beri</small></div>
+    <div class="card tile"><span>Bugün</span><b id="day">–</b><small id="dayNote">şu ana kadar</small></div>
+    <div class="card tile"><span>Dün</span><b id="yesterday">–</b><small>aktif kullanıcı</small></div>
+    <div class="card tile"><span>Günlük ortalama</span><b id="average">–</b><small>son 7 tam gün</small></div>
   </section>
   <section class="card">
     <h2>Günlük aktif kullanıcı</h2>
     <div class="note">Son 30 gün. Soluk çubuk, henüz bitmemiş bugün.</div>
     <div id="chart"></div>
-    <details><summary>Tablo olarak göster</summary><table><thead><tr><th>Gün</th><th>Aktif kullanıcı</th><th>Yeni kurulum</th></tr></thead><tbody id="days"></tbody></table></details>
+    <details><summary>Tablo olarak göster</summary><table><thead><tr><th>Gün</th><th>Aktif kullanıcı</th></tr></thead><tbody id="days"></tbody></table></details>
   </section>
   <section class="card">
     <h2>Sürüm indirmeleri</h2>
     <div class="note">DMG ilk kurulumları, ZIP otomatik güncellemeleri gösterir.</div>
     <table><thead><tr><th>Sürüm</th><th>Yayın</th><th>DMG</th><th>ZIP</th></tr></thead><tbody id="versions"></tbody></table>
   </section>
-  <p class="note">Rakamlar anonimdir: islo. günde, haftada ve ayda bir kez GitHub'dan küçük bir dosya indirir, burada yalnızca indirme sayıları görünür. Sayıma katılmayı kapatanlar ve sayımdan önceki sürümleri kullananlar dahil değildir. GitHub sayaçları gecikmeli günceller.</p>
+  <p class="note">Rakamlar yaklaşıktır: islo. günde bir kez güncelleme denetler, burada o denetimlerin toplamı görünür. Elle denetleyenler birden fazla sayılabilir; otomatik denetimi kapatanlar ve 2.6.7 öncesi sürümler dahil değildir. GitHub sayaçları gecikmeli günceller.</p>
 </main>
 <script>
 const API = "https://api.github.com/repos/OzdmrYsn/islo/releases?per_page=100";
-const HISTORY = "https://raw.githubusercontent.com/OzdmrYsn/islo/stats/history.json";
+const HISTORY = "https://raw.githubusercontent.com/OzdmrYsn/islo/stats/checks.json";
 const $ = id => document.getElementById(id);
 const DAY = 864e5;
 const key = ms => new Date(ms).toISOString().slice(0, 10);
@@ -84,24 +101,14 @@ const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbu
 const nice = date => new Date(at(date)).toLocaleDateString("tr-TR", { day: "numeric", month: "short", timeZone: "UTC" });
 const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
 
-// Users per day: the counter at the start of the next recorded day minus
+// Checks per day: the total at the start of the next recorded day minus
 // this day's. When the recorder missed a day, the gap is averaged.
 function daily(history, live) {
-  const points = [...history, { date: null, ...live }];
+  const points = [...history, { date: null, checks: live }];
   return history.map((entry, i) => {
     const next = points[i + 1], span = Math.max(1, Math.round((at(next.date ?? today()) - at(entry.date)) / DAY));
-    return {
-      date: entry.date, span,
-      users: Math.round(Math.max(next.day - entry.day, 0) / span),
-      installs: Math.max(next.new - entry.new, 0),
-    };
+    return { date: entry.date, span, users: Math.round(Math.max(next.checks - entry.checks, 0) / span) };
   });
-}
-
-// Since the start of a week or month, or since counting began if later.
-function since(history, live, start, field) {
-  const base = history.find(entry => entry.date >= start);
-  return base ? Math.max(live[field] - base[field], 0) : null;
 }
 
 function draw(days) {
@@ -161,20 +168,23 @@ async function load() {
       ? "GitHub saatlik istek sınırına ulaşıldı. Biraz sonra yeniden dene." : `GitHub yanıt vermedi (${api.status}).`);
     if (!past.ok && past.status !== 404) throw new Error(`Günlük kayıtlar okunamadı (${past.status}).`);
     const releases = await api.json();
-    const history = past.ok ? (await past.json()).sort((a, b) => a.date < b.date ? -1 : 1) : [];
-    const live = { day: 0, week: 0, month: 0, new: 0 };
-    for (const asset of releases.find(r => r.tag_name === "usage")?.assets ?? []) live[asset.name.replace(".txt", "")] = asset.download_count;
+    const record = past.ok ? await past.json() : { base: 0, days: [] };
+    const history = record.days.sort((a, b) => a.date < b.date ? -1 : 1);
+    // The counter restarts whenever a new list is published; base holds what it had reached.
+    const feed = releases.find(r => r.tag_name === "usage")?.assets.find(a => a.name === "appcast.xml");
+    const live = record.base + (feed?.download_count ?? 0);
 
-    const now = today(), monday = key(at(now) - ((new Date(at(now)).getUTCDay() + 6) % 7) * DAY);
-    const days = daily(history, live), last = days.at(-1);
+    const now = today(), days = daily(history, live), last = days.at(-1);
+    const full = days.filter(d => d.date !== now), week = full.slice(-7);
+    const yesterday = full.find(d => d.date === key(at(now) - DAY));
     $("day").textContent = last?.date === now ? last.users : "–";
-    $("dayNote").textContent = last?.date === now ? "aktif kullanıcı" : "bugünün kaydı bekleniyor";
-    for (const [id, start] of [["week", monday], ["month", now.slice(0, 8) + "01"]]) $(id).textContent = since(history, live, start, id) ?? "–";
-    $("new").textContent = live.new;
+    $("dayNote").textContent = last?.date === now ? "şu ana kadar" : "bugünün kaydı bekleniyor";
+    $("yesterday").textContent = yesterday?.users ?? "–";
+    $("average").textContent = week.length ? Math.round(week.reduce((n, d) => n + d.users, 0) / week.length) : "–";
     shown = days; draw(days);
     $("days").replaceChildren(...days.slice(-30).reverse().map(d => {
       const tr = document.createElement("tr");
-      tr.append(cell(nice(d.date) + (d.date === now ? " (bugün)" : "")), cell(d.users + (d.span > 1 ? " (ort.)" : "")), cell(d.installs)); return tr;
+      tr.append(cell(nice(d.date) + (d.date === now ? " (bugün)" : "")), cell(d.users + (d.span > 1 ? " (ort.)" : ""))); return tr;
     }));
     const count = (r, ext) => r.assets.filter(a => a.name.endsWith(ext)).reduce((n, a) => n + a.download_count, 0);
     $("versions").replaceChildren(...releases.filter(r => /^v\d/.test(r.tag_name)).slice(0, 10).map(r => {
@@ -189,8 +199,29 @@ async function load() {
   $("reload").disabled = false;
 }
 $("reload").addEventListener("click", load);
-addEventListener("resize", () => draw(shown));
-load();
+addEventListener("resize", () => { if (!$("panel").hidden) draw(shown); });
+
+// The page is static, so this keeps visitors out of the panel, not out of
+// GitHub's own public numbers. Only a salted hash of the sign-in is here.
+const SALT = "1aaccc7e2ebeb08ffd106b84754449a7", CHECK = "318cdba43fff3448c7dbe058cba8b4bb0d99b88126f9e8c66d73d7a2409bfbad";
+const hex = buffer => [...new Uint8Array(buffer)].map(b => b.toString(16).padStart(2, "0")).join("");
+const bytes = text => Uint8Array.from(text.match(/../g) ?? [], pair => parseInt(pair, 16));
+const valid = async key => !!key && hex(await crypto.subtle.digest("SHA-256", bytes(key))) === CHECK;
+async function derive(user, pass) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(user.trim().toLowerCase() + ":" + pass), "PBKDF2", false, ["deriveBits"]);
+  return hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: bytes(SALT), iterations: 600000 }, material, 256));
+}
+function show(open) { $("login").hidden = open; $("panel").hidden = !open; open ? load() : $("user").focus(); }
+$("login").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("wrong").textContent = "";
+  const key = await derive($("user").value, $("pass").value);
+  $("pass").value = "";
+  if (await valid(key)) { sessionStorage.setItem("panel", key); show(true); }
+  else { $("wrong").textContent = "Kullanıcı adı veya şifre yanlış."; $("pass").focus(); }
+});
+$("leave").addEventListener("click", () => { sessionStorage.removeItem("panel"); show(false); });
+valid(sessionStorage.getItem("panel")).then(show);
 </script>
 </body>
 </html>

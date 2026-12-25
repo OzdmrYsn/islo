@@ -20,8 +20,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=b61d08cf">
-  <script src="app.js?v=aa2f2e26" defer></script>
+  <link rel="stylesheet" href="styles.css?v=2318675d">
+  <script src="app.js?v=02bbbd5e" defer></script>
 </head>
 <body>
   <!-- Icon sprite -->
@@ -59,6 +59,7 @@
       <symbol id="i-message" viewBox="0 0 24 24"><path d="M12 4C7 4 3.5 7.2 3.5 11c0 2.1 1.1 4 2.9 5.3L5.5 20l4-2.1c.8.2 1.6.3 2.5.3 5 0 8.5-3.2 8.5-7.1S17 4 12 4Z" fill="currentColor"/></symbol>
       <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.5" fill="currentColor"/><path d="m4 7.5 8 6 8-6" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-note" viewBox="0 0 24 24"><path d="M9 18V6l11-2v12" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="6.5" cy="18" r="2.6" fill="currentColor"/><circle cx="17.5" cy="16" r="2.6" fill="currentColor"/></symbol>
+      <symbol id="i-wave" viewBox="0 0 24 24"><path d="M3 10v4M7 7v10M11 3.5v17M15 7.5v9M19 5v14M22.5 10v4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
       <symbol id="i-quote" viewBox="0 0 24 24"><path d="M12 3.5c-5 0-9 3.3-9 7.4 0 2.2 1.1 4.1 2.9 5.5L5 20.5l4.4-2.3c.8.2 1.7.3 2.6.3 5 0 9-3.3 9-7.5S17 3.5 12 3.5Z" fill="currentColor"/><path d="M8.4 13.4c0-1.8.9-3 2.5-3.7l.4.9c-.8.4-1.3 1-1.3 1.7h1.3v2.4H8.4zm4.6 0c0-1.8.9-3 2.5-3.7l.4.9c-.8.4-1.3 1-1.3 1.7h1.3v2.4H13z" fill="#000" fill-opacity=".5"/></symbol>
       <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="4.5" y="5" width="15" height="10.5" rx="1.6" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 18.5h19" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
       <symbol id="i-display" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 16v4M8 20.5h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
@@ -209,28 +210,55 @@
       <span class="dl-actions"><span class="dl-open" data-tr="Aç" data-en="Open">Aç</span></span>
     </div>
 
+    <!-- The open notch: the app's Home at its real size. -->
     <div class="nl nl-dash">
-      <div class="nd-top">
-        <span class="nd-pill"><svg><use href="#i-house"/></svg><span data-tr="Ana" data-en="Home">Ana</span></span>
-        <span class="nd-gap"></span>
-        <button class="nd-close" type="button" aria-label="Küçült" data-tr-aria="Küçült" data-en-aria="Collapse"><svg><use href="#i-chevron-up"/></svg></button>
-      </div>
-      <div class="nd-body">
-        <div class="nd-card nd-media">
-          <span class="mini-art big"></span>
-          <div class="nd-track">
-            <small class="nd-status"><span class="wave tiny"><i></i><i></i><i></i><i></i></span><span data-tr="ŞİMDİ ÇALIYOR" data-en="NOW PLAYING">ŞİMDİ ÇALIYOR</span></small>
-            <strong data-tr="Gece Yarısı Treni" data-en="Midnight Train">Gece Yarısı Treni</strong>
-            <span>Lofi Ensemble</span>
-            <span class="nd-progress"><i></i></span>
-          </div>
-          <button class="nd-play" type="button" aria-label="Oynat / duraklat" data-tr-aria="Oynat / duraklat" data-en-aria="Play / pause"><svg><use href="#i-pause"/></svg></button>
+      <div class="d-nav">
+        <div class="d-tabs">
+          <span class="d-tab" aria-selected="true"><svg><use href="#i-house"/></svg><span data-tr="Ana" data-en="Home">Ana</span></span>
+          <button class="d-tab sn-tab" type="button" data-show-tab="agents" aria-label="Ajanlar" data-tr-aria="Ajanlar" data-en-aria="Agents"><svg><use href="#i-terminal"/></svg></button>
+          <button class="d-tab sn-tab" type="button" data-show-tab="notifications" aria-label="Bildirimler" data-tr-aria="Bildirimler" data-en-aria="Notifications"><svg><use href="#i-bell"/></svg></button>
+          <button class="d-tab sn-tab" type="button" data-show-tab="calendar" aria-label="Takvim" data-tr-aria="Takvim" data-en-aria="Calendar"><svg><use href="#i-calendar"/></svg></button>
+          <button class="d-tab sn-tab" type="button" data-show-tab="shelf" aria-label="Dosya Rafı" data-tr-aria="Dosya Rafı" data-en-aria="File Shelf"><svg><use href="#i-tray"/></svg></button>
+          <button class="d-tab sn-tab" type="button" data-show-tab="clipboard" aria-label="Pano" data-tr-aria="Pano" data-en-aria="Clipboard"><svg><use href="#i-clip"/></svg></button>
         </div>
-        <div class="nd-card nd-day">
-          <span class="nd-weather"><svg><use href="#i-cloud-sun"/></svg>18° <small>İstanbul</small></span>
-          <span class="eyebrow-red js-weekday">CUMA</span>
-          <strong class="js-date">30 Eki</strong>
-          <span class="js-time">21:07</span>
+        <div class="d-housing" aria-hidden="true"></div>
+        <div class="d-actions">
+          <span class="d-round" aria-hidden="true"><svg><use href="#i-gear"/></svg></span>
+          <button class="d-round nd-close" type="button" aria-label="Küçült" data-tr-aria="Küçült" data-en-aria="Collapse"><svg><use href="#i-chevron-up"/></svg></button>
+        </div>
+      </div>
+      <div class="sn-body">
+        <div class="d-card d-grow d-media show-lyrics">
+          <div class="m-head">
+            <span class="art lg"></span>
+            <div class="m-meta">
+              <small class="m-status"><span class="wave tiny"><i></i><i></i><i></i><i></i></span><span data-tr="ŞİMDİ ÇALIYOR" data-en="NOW PLAYING">ŞİMDİ ÇALIYOR</span></small>
+              <strong data-tr="Gece Yarısı Treni" data-en="Midnight Train">Gece Yarısı Treni</strong>
+              <span>Lofi Ensemble</span>
+            </div>
+            <div class="m-badges" aria-hidden="true">
+              <span class="q-btn sn-quote"><svg><use href="#i-quote"/></svg></span>
+              <span class="src-cap"><svg><use href="#i-wave"/></svg>Spotify</span>
+            </div>
+          </div>
+          <div class="m-middle"><div class="m-lyrics sn-lyrics"><b></b><small></small></div></div>
+          <div class="m-controls">
+            <svg class="c-mode"><use href="#i-shuffle"/></svg>
+            <svg class="c-skip"><use href="#i-prev"/></svg>
+            <button class="c-play nd-play" type="button" aria-label="Oynat / duraklat" data-tr-aria="Oynat / duraklat" data-en-aria="Play / pause"><svg><use href="#i-pause"/></svg></button>
+            <svg class="c-skip"><use href="#i-next"/></svg>
+            <svg class="c-mode on"><use href="#i-repeat"/></svg>
+            <span class="m-flex"></span>
+            <span class="out-btn"><svg><use href="#i-laptop"/></svg></span>
+            <svg class="c-vol"><use href="#i-speaker"/></svg>
+            <span class="thin vol"><i style="--p:.5"></i></span>
+          </div>
+        </div>
+        <div class="d-card d-side">
+          <div class="side-line"><span class="eyebrow-red js-weekday-short">CUM</span><strong class="js-date">25 Ara</strong><span class="js-time">21:07</span><span class="wx"><svg><use href="#i-cloud-sun"/></svg><b>18°</b><svg class="sn-more"><use href="#i-chevron-up"/></svg></span></div>
+          <div class="ev"><span class="now-ico"><svg><use href="#i-sparkle"/></svg></span><div><b>islo</b><small data-tr="Claude çalışıyor" data-en="Claude is working">Claude çalışıyor</small></div><svg class="ev-chev"><use href="#i-chevron-right"/></svg></div>
+          <div class="ev"><span class="now-ico plain"><svg><use href="#i-cloud-sun"/></svg></span><div><b data-tr="Parçalı bulutlu" data-en="Partly cloudy">Parçalı bulutlu</b><small data-tr="En yüksek 20° · En düşük 13°" data-en="High 20° · Low 13°">En yüksek 20° · En düşük 13°</small></div><svg class="ev-chev"><use href="#i-chevron-right"/></svg></div>
+          <div class="qa-row" aria-hidden="true"><span class="qa"><svg><use href="#i-cup"/></svg></span><span class="qa"><svg><use href="#i-viewfinder"/></svg></span><span class="qa"><svg><use href="#i-moon"/></svg></span></div>
         </div>
       </div>
     </div>
@@ -276,7 +304,7 @@
           <svg><use href="#i-github"/></svg><span data-tr="Yenilikler" data-en="Release notes">Yenilikler</span>
         </a>
       </div>
-      <p class="hero-meta reveal">2.6.6 · macOS 13+ · Apple Silicon &amp; Intel · <span data-tr="Ücretsiz" data-en="Free">Ücretsiz</span></p>
+      <p class="hero-meta reveal">2.6.7 · macOS 13+ · Apple Silicon &amp; Intel · <span data-tr="Ücretsiz" data-en="Free">Ücretsiz</span></p>
 
       <button class="look-up reveal" type="button" data-play="story">
         <span class="look-arrow" aria-hidden="true">↑</span>
@@ -333,7 +361,7 @@
                       </div>
                       <div class="m-badges">
                         <button class="q-btn js-lyrics-toggle" type="button" aria-pressed="false" aria-label="Şarkı sözleri" data-tr-aria="Şarkı sözleri" data-en-aria="Lyrics"><svg><use href="#i-quote"/></svg></button>
-                        <span class="src-cap"><svg><use href="#i-note"/></svg>Music</span>
+                        <span class="src-cap"><svg><use href="#i-wave"/></svg>Spotify</span>
                       </div>
                     </div>
                     <div class="m-middle">
@@ -773,7 +801,7 @@
         <a class="btn btn-primary big" href="https://github.com/OzdmrYsn/islo/releases/latest/download/islo.dmg">
           <svg><use href="#i-download"/></svg><span data-tr="islo. 2.6'yı indir" data-en="Download islo. 2.6">islo. 2.6'yı indir</span>
         </a>
-        <p class="hero-meta">2.6.6 · DMG · macOS 13+ · Universal</p>
+        <p class="hero-meta">2.6.7 · DMG · macOS 13+ · Universal</p>
       </div>
     </section>
 
@@ -797,7 +825,7 @@
         </details>
         <details class="reveal">
           <summary data-tr="Şarkı sözleri ve hava durumu için ne gönderiliyor?" data-en="What's sent for lyrics and weather?">Şarkı sözleri ve hava durumu için ne gönderiliyor?</summary>
-          <p data-tr="Sözler açıkken yalnızca çalan şarkının adı, sanatçısı, albümü ve süresi ücretsiz LRCLIB servisine gider. Hava durumu için yalnızca şehrin koordinatları Open-Meteo'ya gider; şehir Mac'inin saat diliminden bulunur ya da Ayarlar'dan seçilir, konum izni istenmez. Hesap yok, kişisel izleme yok; ikisi de Ayarlar'dan kapatılabilir. islo. ayrıca kaç kişinin kullandığını anlamak için günde bir kez GitHub'dan küçük bir dosya indirir: yalnızca indirme sayısı artar, kimliğin ya da neyi kullandığın gönderilmez. Ayarlar › Hakkında'dan kapatabilirsin." data-en="While lyrics are on, only the song's title, artist, album, and length go to the free LRCLIB service. For weather, only a city's coordinates go to Open-Meteo; the city comes from your Mac's time zone or your choice in Settings, so no location permission is asked. No account, no personal tracking; both can be turned off in Settings. To know how many people use it, islo. also downloads a tiny file from GitHub once a day: only the download count goes up, never who you are or what you use. Turn it off in Settings › About.">Sözler açıkken yalnızca çalan şarkının adı, sanatçısı, albümü ve süresi ücretsiz LRCLIB servisine gider. Hava durumu için yalnızca şehrin koordinatları Open-Meteo'ya gider; şehir Mac'inin saat diliminden bulunur ya da Ayarlar'dan seçilir, konum izni istenmez. Hesap yok, kişisel izleme yok; ikisi de Ayarlar'dan kapatılabilir. islo. ayrıca kaç kişinin kullandığını anlamak için günde bir kez GitHub'dan küçük bir dosya indirir: yalnızca indirme sayısı artar, kimliğin ya da neyi kullandığın gönderilmez. Ayarlar › Hakkında'dan kapatabilirsin.</p>
+          <p data-tr="Sözler açıkken yalnızca çalan şarkının adı, sanatçısı, albümü ve süresi ücretsiz LRCLIB servisine gider. Hava durumu için yalnızca şehrin koordinatları Open-Meteo'ya gider; şehir Mac'inin saat diliminden bulunur ya da Ayarlar'dan seçilir, konum izni istenmez. Hesap yok, kişisel izleme yok; ikisi de Ayarlar'dan kapatılabilir." data-en="While lyrics are on, only the song's title, artist, album, and length go to the free LRCLIB service. For weather, only a city's coordinates go to Open-Meteo; the city comes from your Mac's time zone or your choice in Settings, so no location permission is asked. No account, no personal tracking; both can be turned off in Settings.">Sözler açıkken yalnızca çalan şarkının adı, sanatçısı, albümü ve süresi ücretsiz LRCLIB servisine gider. Hava durumu için yalnızca şehrin koordinatları Open-Meteo'ya gider; şehir Mac'inin saat diliminden bulunur ya da Ayarlar'dan seçilir, konum izni istenmez. Hesap yok, kişisel izleme yok; ikisi de Ayarlar'dan kapatılabilir.</p>
         </details>
         <details class="reveal">
           <summary data-tr="Kısayolu değiştirebilir miyim?" data-en="Can I change the shortcut?">Kısayolu değiştirebilir miyim?</summary>
