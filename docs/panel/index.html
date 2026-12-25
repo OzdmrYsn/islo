@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="color-scheme" content="dark">
+  <title>islo. paneli</title>
+  <link rel="icon" href="../assets/islo-icon.png">
+  <style>
+    :root { --bg:#050507; --card:#111114; --line:rgba(255,255,255,.09); --text:#f5f5f7; --muted:rgba(235,235,245,.66); --accent:#458cff; }
+    * { box-sizing:border-box; }
+    body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text",Inter,Arial,sans-serif; -webkit-font-smoothing:antialiased; }
+    main { max-width:960px; margin:0 auto; padding:40px 16px 64px; }
+    header { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:28px; }
+    header img { width:36px; height:36px; }
+    h1 { font-size:24px; margin:0; letter-spacing:-.02em; flex:1; white-space:nowrap; }
+    h2 { font-size:16px; margin:0 0 2px; }
+    a { color:inherit; }
+    button { font:inherit; font-size:13px; font-weight:600; color:var(--text); background:#1d1d22; border:1px solid var(--line); border-radius:99px; padding:7px 14px; cursor:pointer; }
+    button:focus-visible, .bar:focus-visible, summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+    #stamp, .note { color:var(--muted); font-size:13px; }
+    .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:12px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:18px; margin-bottom:12px; }
+    .tiles .card { margin:0; }
+    .tile b { display:block; font-size:36px; line-height:1.15; letter-spacing:-.03em; }
+    .tile span { font-weight:600; font-size:13px; }
+    .tile small { display:block; color:var(--muted); font-size:12px; }
+    #chart { position:relative; margin-top:16px; }
+    #chart svg { display:block; width:100%; height:220px; overflow:visible; }
+    #chart text { fill:var(--muted); font-size:11px; font-variant-numeric:tabular-nums; }
+    .bar .mark { fill:var(--accent); }
+    .bar.now .mark { opacity:.55; }
+    .bar:hover .mark { opacity:.8; }
+    #tip { position:absolute; pointer-events:none; background:#26262c; border:1px solid var(--line); border-radius:10px; padding:6px 10px; font-size:12px; white-space:nowrap; transform:translate(-50%,-100%); }
+    #empty { color:var(--muted); padding:36px 0; text-align:center; }
+    table { width:100%; border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; }
+    th { color:var(--muted); font-weight:500; text-align:left; }
+    th, td { padding:8px 4px; border-top:1px solid var(--line); }
+    th:not(:first-child), td:not(:first-child) { text-align:right; }
+    summary { cursor:pointer; color:var(--muted); font-size:13px; margin-top:12px; }
+    #error { border-color:#e5484d; }
+    [hidden] { display:none !important; }
+    @media (max-width:720px) { .tiles { grid-template-columns:1fr 1fr; } }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="../assets/islo-icon.png" alt="">
+    <h1>islo. paneli</h1>
+    <span id="stamp">Yükleniyor…</span>
+    <button id="reload" type="button">Yenile</button>
+  </header>
+  <div class="card" id="error" role="alert" hidden></div>
+  <section class="tiles" aria-label="Aktif kullanıcılar">
+    <div class="card tile"><span>Bugün</span><b id="day">–</b><small id="dayNote">aktif kullanıcı</small></div>
+    <div class="card tile"><span>Bu hafta</span><b id="week">–</b><small id="weekNote">aktif kullanıcı</small></div>
+    <div class="card tile"><span>Bu ay</span><b id="month">–</b><small id="monthNote">aktif kullanıcı</small></div>
+    <div class="card tile"><span>Toplam kurulum</span><b id="new">–</b><small>sayım başladığından beri</small></div>
+  </section>
+  <section class="card">
+    <h2>Günlük aktif kullanıcı</h2>
+    <div class="note">Son 30 gün. Soluk çubuk, henüz bitmemiş bugün.</div>
+    <div id="chart"></div>
+    <details><summary>Tablo olarak göster</summary><table><thead><tr><th>Gün</th><th>Aktif kullanıcı</th><th>Yeni kurulum</th></tr></thead><tbody id="days"></tbody></table></details>
+  </section>
+  <section class="card">
+    <h2>Sürüm indirmeleri</h2>
+    <div class="note">DMG ilk kurulumları, ZIP otomatik güncellemeleri gösterir.</div>
+    <table><thead><tr><th>Sürüm</th><th>Yayın</th><th>DMG</th><th>ZIP</th></tr></thead><tbody id="versions"></tbody></table>
+  </section>
+  <p class="note">Rakamlar anonimdir: islo. günde, haftada ve ayda bir kez GitHub'dan küçük bir dosya indirir, burada yalnızca indirme sayıları görünür. Sayıma katılmayı kapatanlar ve sayımdan önceki sürümleri kullananlar dahil değildir. GitHub sayaçları gecikmeli günceller.</p>
+</main>
+<script>
+const API = "https://api.github.com/repos/OzdmrYsn/islo/releases?per_page=100";
+const HISTORY = "https://raw.githubusercontent.com/OzdmrYsn/islo/stats/history.json";
+const $ = id => document.getElementById(id);
+const DAY = 864e5;
+const key = ms => new Date(ms).toISOString().slice(0, 10);
+const at = date => Date.parse(date + "T00:00:00Z");
+// Counting days are Istanbul's, wherever the panel is opened.
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Istanbul" }).format(new Date());
+const nice = date => new Date(at(date)).toLocaleDateString("tr-TR", { day: "numeric", month: "short", timeZone: "UTC" });
+const cell = text => { const td = document.createElement("td"); td.textContent = text; return td; };
+
+// Users per day: the counter at the start of the next recorded day minus
+// this day's. When the recorder missed a day, the gap is averaged.
+function daily(history, live) {
+  const points = [...history, { date: null, ...live }];
+  return history.map((entry, i) => {
+    const next = points[i + 1], span = Math.max(1, Math.round((at(next.date ?? today()) - at(entry.date)) / DAY));
+    return {
+      date: entry.date, span,
+      users: Math.round(Math.max(next.day - entry.day, 0) / span),
+      installs: Math.max(next.new - entry.new, 0),
+    };
+  });
+}
+
+// Since the start of a week or month; counting may have begun later.
+function since(history, live, start, field) {
+  const base = history.find(entry => entry.date >= start);
+  return base ? Math.max(live[field] - (base === history[0] ? 0 : base[field]), 0) : null;
+}
+
+function draw(days) {
+  const box = $("chart");
+  box.replaceChildren();
+  if (!days.length) {
+    const p = document.createElement("div");
+    p.id = "empty"; p.textContent = "Henüz kayıt yok. İlk günlük kayıt gece yarısından sonra düşer.";
+    box.append(p); return;
+  }
+  const W = Math.max(box.clientWidth, 280), H = 220, L = 28, B = 24, T = 10;
+  const end = at(today()), slots = 30, step = (W - L) / slots;
+  const top = Math.max(4, ...days.map(d => d.users));
+  const tick = Math.max(1, Math.ceil(top / 4)), max = tick * 4;
+  const y = v => T + (H - T - B) * (1 - v / max);
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (name, attrs, parent) => { const e = document.createElementNS(NS, name); for (const k in attrs) e.setAttribute(k, attrs[k]); parent.append(e); return e; };
+  const svg = el("svg", { viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": "Günlük aktif kullanıcı grafiği" }, box);
+  for (let v = 0; v <= max; v += tick) {
+    el("line", { x1: L, x2: W, y1: y(v), y2: y(v), stroke: "rgba(255,255,255,.08)" }, svg);
+    el("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end" }, svg).textContent = v;
+  }
+  for (let i = 0; i < slots; i += 7) {
+    el("text", { x: L + step * (slots - 1 - i) + step / 2, y: H - 6, "text-anchor": i ? "middle" : "end" }, svg).textContent = nice(key(end - i * DAY));
+  }
+  const tip = document.createElement("div"); tip.id = "tip"; tip.hidden = true; box.append(tip);
+  for (const d of days) {
+    const slot = slots - 1 - Math.round((end - at(d.date)) / DAY);
+    if (slot < 0 || slot >= slots) continue;
+    const x = L + step * slot, w = Math.min(step - 2, 24), h = y(0) - y(d.users), r = Math.min(4, h, w / 2);
+    const label = `${nice(d.date)}: ${d.users} aktif kullanıcı` + (d.span > 1 ? ` (${d.span} günün ortalaması)` : "");
+    const g = el("g", { class: "bar" + (d.date === today() ? " now" : ""), tabindex: 0, role: "img", "aria-label": label }, svg);
+    el("rect", { x, y: T, width: step, height: H - T - B, fill: "transparent" }, g);
+    if (h > 0) {
+      // Rounded at the value end, square on the baseline.
+      const a = x + (step - w) / 2, t = y(d.users);
+      el("path", { class: "mark", d: `M${a},${y(0)}V${t + r}q0,${-r} ${r},${-r}h${w - 2 * r}q${r},0 ${r},${r}V${y(0)}z` }, g);
+    }
+    const show = () => {
+      tip.textContent = label; tip.hidden = false;
+      const half = tip.offsetWidth / 2;
+      tip.style.left = Math.min(Math.max(x + step / 2, half), W - half) + "px";
+      tip.style.top = Math.max(y(d.users) - 6, 30) + "px";
+    };
+    const hide = () => { tip.hidden = true; };
+    g.addEventListener("pointerenter", show); g.addEventListener("pointerleave", hide);
+    g.addEventListener("focus", show); g.addEventListener("blur", hide);
+  }
+}
+
+let shown = [];
+async function load() {
+  $("reload").disabled = true; $("error").hidden = true;
+  try {
+    const [api, past] = await Promise.all([fetch(API), fetch(HISTORY + "?t=" + Math.floor(Date.now() / 6e4))]);
+    if (!api.ok) throw new Error(api.status === 403 || api.status === 429
+      ? "GitHub saatlik istek sınırına ulaşıldı. Biraz sonra yeniden dene." : `GitHub yanıt vermedi (${api.status}).`);
+    if (!past.ok && past.status !== 404) throw new Error(`Günlük kayıtlar okunamadı (${past.status}).`);
+    const releases = await api.json();
+    const history = past.ok ? (await past.json()).sort((a, b) => a.date < b.date ? -1 : 1) : [];
+    const live = { day: 0, week: 0, month: 0, new: 0 };
+    for (const asset of releases.find(r => r.tag_name === "usage")?.assets ?? []) live[asset.name.replace(".txt", "")] = asset.download_count;
+
+    const now = today(), monday = key(at(now) - ((new Date(at(now)).getUTCDay() + 6) % 7) * DAY);
+    const days = daily(history, live), last = days.at(-1);
+    $("day").textContent = last?.date === now ? last.users : "–";
+    $("dayNote").textContent = last?.date === now ? "aktif kullanıcı" : "bugünün kaydı bekleniyor";
+    for (const [id, start] of [["week", monday], ["month", now.slice(0, 8) + "01"]]) $(id).textContent = since(history, live, start, id) ?? "–";
+    $("new").textContent = live.new;
+    shown = days; draw(days);
+    $("days").replaceChildren(...days.slice(-30).reverse().map(d => {
+      const tr = document.createElement("tr");
+      tr.append(cell(nice(d.date) + (d.date === now ? " (bugün)" : "")), cell(d.users + (d.span > 1 ? " (ort.)" : "")), cell(d.installs)); return tr;
+    }));
+    const count = (r, ext) => r.assets.filter(a => a.name.endsWith(ext)).reduce((n, a) => n + a.download_count, 0);
+    $("versions").replaceChildren(...releases.filter(r => /^v\d/.test(r.tag_name)).slice(0, 10).map(r => {
+      const tr = document.createElement("tr");
+      tr.append(cell(r.tag_name.slice(1)), cell(nice(r.published_at.slice(0, 10))), cell(count(r, ".dmg")), cell(count(r, ".zip"))); return tr;
+    }));
+    $("stamp").textContent = "Güncellendi " + new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  } catch (error) {
+    $("error").textContent = error instanceof TypeError ? "Bağlantı kurulamadı. İnternetini kontrol edip Yenile'ye bas." : error.message;
+    $("error").hidden = false; $("stamp").textContent = "Güncellenemedi";
+  }
+  $("reload").disabled = false;
+}
+$("reload").addEventListener("click", load);
+addEventListener("resize", () => draw(shown));
+load();
+</script>
+</body>
+</html>

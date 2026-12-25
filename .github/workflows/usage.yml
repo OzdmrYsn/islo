@@ -1,0 +1,48 @@
+name: Record usage counts
+
+# Once a day, just after midnight in Istanbul, notes the download counters of
+# the "usage" release. The day-to-day difference is the number of people
+# who used islo. that day; docs/panel reads the result.
+on:
+  schedule:
+    - cron: "2 21 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: usage
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record today's starting counts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          counts=$(gh api "repos/$REPO/releases/tags/usage" \
+            --jq '[.assets[] | {(.name | rtrimstr(".txt")): .download_count}] | add')
+          day=$(TZ=Europe/Istanbul date +%F)
+          git init -q stats && cd stats
+          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
+          if git fetch -q --depth 1 origin stats; then
+            git checkout -q -B stats FETCH_HEAD
+          else
+            git checkout -q --orphan stats
+            echo '[]' > history.json
+          fi
+          # One entry a day; the first one stands.
+          jq --arg day "$day" --arg at "$(date -u +%FT%TZ)" --argjson counts "$counts" \
+            'if any(.[]; .date == $day) then . else . + [{date: $day, at: $at} + $counts] end' \
+            history.json > next.json
+          mv next.json history.json
+          git add history.json
+          if git diff --cached --quiet; then echo "Already recorded for $day"; exit 0; fi
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "Usage counts for $day"
+          git push -q origin stats
