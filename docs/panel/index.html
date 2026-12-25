@@ -98,10 +98,10 @@ function daily(history, live) {
   });
 }
 
-// Since the start of a week or month; counting may have begun later.
+// Since the start of a week or month, or since counting began if later.
 function since(history, live, start, field) {
   const base = history.find(entry => entry.date >= start);
-  return base ? Math.max(live[field] - (base === history[0] ? 0 : base[field]), 0) : null;
+  return base ? Math.max(live[field] - base[field], 0) : null;
 }
 
 function draw(days) {
