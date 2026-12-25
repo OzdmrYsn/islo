@@ -1,9 +1,14 @@
-name: Record usage counts
+name: Update feed and usage counts
 
-# Once a day, just after midnight in Istanbul, notes the download counters of
-# the "usage" release. The day-to-day difference is the number of people
-# who used islo. that day; docs/panel reads the result.
+# islo. reads its update list (appcast.xml) from the "usage" release, where
+# GitHub counts the downloads. This copies the list there whenever it
+# changes, and notes the total just after midnight in Istanbul. The
+# day-to-day difference is the number of update checks, roughly the people
+# using islo. that day; docs/panel reads the result.
 on:
+  push:
+    branches: [main]
+    paths: [appcast.xml]
   schedule:
     - cron: "2 21 * * *"
   workflow_dispatch:
@@ -18,31 +23,42 @@ jobs:
   record:
     runs-on: ubuntu-latest
     steps:
-      - name: Record today's starting counts
+      - name: Publish the update list and record the count
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          counts=$(gh api "repos/$REPO/releases/tags/usage" \
-            --jq '[.assets[] | {(.name | rtrimstr(".txt")): .download_count}] | add')
-          day=$(TZ=Europe/Istanbul date +%F)
-          git init -q stats && cd stats
-          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
-          if git fetch -q --depth 1 origin stats; then
-            git checkout -q -B stats FETCH_HEAD
-          else
-            git checkout -q --orphan stats
-            echo '[]' > history.json
+          gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/appcast.xml?ref=main" > appcast.xml
+          xmllint --noout appcast.xml 2>/dev/null || python3 -c 'import xml.dom.minidom as x; x.parse("appcast.xml")'
+          feed=$(gh api "repos/$REPO/releases/tags/usage" \
+            --jq '[.assets[] | select(.name == "appcast.xml")][0] // {} | {count: (.download_count // 0), digest: (.digest // "")}')
+          count=$(jq .count <<< "$feed")
+
+          git init -q stats
+          git -C stats remote add origin "https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
+          git -C stats fetch -q --depth 1 origin stats
+          git -C stats checkout -q -B stats FETCH_HEAD
+          cd stats
+          [ -f checks.json ] || echo '{"base": 0, "days": []}' > checks.json
+
+          # A replaced file starts counting from zero, so keep what the old one had.
+          if [ "$(jq -r .digest <<< "$feed")" != "sha256:$(sha256sum ../appcast.xml | cut -d' ' -f1)" ]; then
+            gh release upload usage ../appcast.xml --clobber --repo "$REPO"
+            jq --argjson count "$count" '.base += $count' checks.json > next.json
+            mv next.json checks.json
+            count=0
           fi
+
           # One entry a day; the first one stands.
-          jq --arg day "$day" --arg at "$(date -u +%FT%TZ)" --argjson counts "$counts" \
-            'if any(.[]; .date == $day) then . else . + [{date: $day, at: $at} + $counts] end' \
-            history.json > next.json
-          mv next.json history.json
-          git add history.json
-          if git diff --cached --quiet; then echo "Already recorded for $day"; exit 0; fi
+          day=$(TZ=Europe/Istanbul date +%F)
+          jq --arg day "$day" --arg at "$(date -u +%FT%TZ)" --argjson count "$count" \
+            'if any(.days[]; .date == $day) then . else .days += [{date: $day, at: $at, checks: (.base + $count)}] end' \
+            checks.json > next.json
+          mv next.json checks.json
+          git add checks.json
+          if git diff --cached --quiet; then echo "Nothing new for $day"; exit 0; fi
           git -c user.name="github-actions[bot]" \
               -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Usage counts for $day"
+              commit -q -m "Update checks for $day"
           git push -q origin stats
