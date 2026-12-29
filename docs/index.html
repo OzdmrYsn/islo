@@ -20,7 +20,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap">
-  <link rel="stylesheet" href="styles.css?v=2318675d">
+  <link rel="stylesheet" href="styles.css?v=61e89f4e">
   <script src="app.js?v=02bbbd5e" defer></script>
 </head>
 <body>
@@ -206,8 +206,14 @@
     </div>
 
     <div class="nl nl-agentdone" aria-hidden="true">
-      <span class="nl-lead"><span class="ag-done"><svg><use href="#i-check"/></svg></span><span class="two"><b data-tr="Claude bitirdi" data-en="Claude finished">Claude bitirdi</b><small>islo</small></span></span>
-      <span class="dl-actions"><span class="dl-open" data-tr="Aç" data-en="Open">Aç</span></span>
+      <div class="nl-band">
+        <span class="nl-app"><span class="ag-done"><svg><use href="#i-check"/></svg></span><span data-tr="Claude bitirdi" data-en="Claude finished">Claude bitirdi</span></span>
+        <span class="nl-time">islo</span>
+      </div>
+      <div class="ag-report">
+        <span><b data-tr="Derlemeyi düzelttim, bütün testler geçiyor." data-en="Fixed the build; every test passes.">Derlemeyi düzelttim, bütün testler geçiyor.</b><small data-tr="4 dk sürdü · 3 dosya değişti" data-en="took 4 min · 3 files changed">4 dk sürdü · 3 dosya değişti</small></span>
+        <span class="dl-open" data-tr="Aç" data-en="Open">Aç</span>
+      </div>
     </div>
 
     <!-- The open notch: the app's Home at its real size. -->
@@ -304,7 +310,7 @@
           <svg><use href="#i-github"/></svg><span data-tr="Yenilikler" data-en="Release notes">Yenilikler</span>
         </a>
       </div>
-      <p class="hero-meta reveal">2.6.7 · macOS 13+ · Apple Silicon &amp; Intel · <span data-tr="Ücretsiz" data-en="Free">Ücretsiz</span></p>
+      <p class="hero-meta reveal">2.6.8 · macOS 13+ · Apple Silicon &amp; Intel · <span data-tr="Ücretsiz" data-en="Free">Ücretsiz</span></p>
 
       <button class="look-up reveal" type="button" data-play="story">
         <span class="look-arrow" aria-hidden="true">↑</span>
@@ -593,7 +599,7 @@
           <div class="moment-copy">
             <p class="eyebrow" data-tr="Yeni · 2.6" data-en="New · 2.6">Yeni · 2.6</p>
             <h3 data-tr="Ajanlar: Claude Code ve Codex" data-en="Agents: Claude Code and Codex">Ajanlar: Claude Code ve Codex</h3>
-            <p data-tr="Ajan çalışırken başka işe dön; bitince çentik haber verir. Bir komut için izin isterse ya da sana soru sorarsa çentik açılır, komutun tamamını gösterir ve yanıtı oradan verirsin. Kurulum Ayarlar'da tek tık; her şey Mac'inin içinde kalır." data-en="Get on with something else while the agent works; the notch tells you when it's done. When it asks permission to run a command, or asks you a question, the notch opens with the whole command and you answer right there. Setup is one click in Settings, and everything stays on your Mac.">Ajan çalışırken başka işe dön; bitince çentik haber verir. Bir komut için izin isterse ya da sana soru sorarsa çentik açılır, komutun tamamını gösterir ve yanıtı oradan verirsin. Kurulum Ayarlar'da tek tık; her şey Mac'inin içinde kalır.</p>
+            <p data-tr="Ajan çalışırken başka işe dön; bitince çentik ne yaptığını ve ne kadar sürdüğünü gösterir. Bir komut için izin isterse ya da sana soru sorarsa çentik açılır, komutun tamamını gösterir ve yanıtı oradan verirsin. Kurulum Ayarlar'da tek tık; her şey Mac'inin içinde kalır." data-en="Get on with something else while the agent works; when it's done, the notch shows what it did and how long it took. When it asks permission to run a command, or asks you a question, the notch opens with the whole command and you answer right there. Setup is one click in Settings, and everything stays on your Mac.">Ajan çalışırken başka işe dön; bitince çentik ne yaptığını ve ne kadar sürdüğünü gösterir. Bir komut için izin isterse ya da sana soru sorarsa çentik açılır, komutun tamamını gösterir ve yanıtı oradan verirsin. Kurulum Ayarlar'da tek tık; her şey Mac'inin içinde kalır.</p>
             <button class="play-in-notch" type="button" data-play="agents"><span data-tr="Çentikte oynat" data-en="Play in the notch">Çentikte oynat</span> ↑</button>
           </div>
         </article>
@@ -762,7 +768,7 @@
         </div>
         <div class="wn-body">
         <ul class="wn-list">
-          <li data-tr="Ajanlar: Claude Code ve Codex işini bitirince çentik haber verir; izin istediğinde ya da soru sorduğunda yanıtı çentikten verirsin" data-en="Agents: the notch tells you when Claude Code and Codex finish, and you answer their permission requests and questions right there">Ajanlar: Claude Code ve Codex işini bitirince çentik haber verir; izin istediğinde ya da soru sorduğunda yanıtı çentikten verirsin</li>
+          <li data-tr="Ajanlar: Claude Code ve Codex işini bitirince çentik ne yaptığını ve ne kadar sürdüğünü gösterir; izin istediğinde ya da soru sorduğunda yanıtı çentikten verirsin" data-en="Agents: when Claude Code and Codex finish, the notch shows what they did and how long it took, and you answer their permission requests and questions right there">Ajanlar: Claude Code ve Codex işini bitirince çentik ne yaptığını ve ne kadar sürdüğünü gösterir; izin istediğinde ya da soru sorduğunda yanıtı çentikten verirsin</li>
           <li data-tr="Canlı Ayarlar: pencerenin üstündeki çentik, ayarladığın şeyi anında oynar; bütün özellikler altı sekmede, anahtarlarıyla tek bakışta" data-en="Live Settings: the notch at the top of the window acts out what you set; every feature sits in six tabs with its switch at a glance">Canlı Ayarlar: pencerenin üstündeki çentik, ayarladığın şeyi anında oynar; bütün özellikler altı sekmede, anahtarlarıyla tek bakışta</li>
           <li data-tr="Ana sayfada “Şimdi”: çalışan zamanlayıcı, yaklaşan toplantı, indirme ve okunmamış bildirim tek yerde; altında tek tıkla zamanlayıcı, Uyanık Tut ve ekran görüntüsü" data-en="“Now” on Home: a running timer, the next meeting, a download and unread notifications in one place, with one-click timer, Keep Awake and screenshot below">Ana sayfada “Şimdi”: çalışan zamanlayıcı, yaklaşan toplantı, indirme ve okunmamış bildirim tek yerde; altında tek tıkla zamanlayıcı, Uyanık Tut ve ekran görüntüsü</li>
           <li data-tr="Daha az pil: müzik çalarken işlemci kullanımı yaklaşık altıda birine indi" data-en="Less battery: CPU use while music plays is down to about a sixth">Daha az pil: müzik çalarken işlemci kullanımı yaklaşık altıda birine indi</li>
@@ -801,7 +807,7 @@
         <a class="btn btn-primary big" href="https://github.com/OzdmrYsn/islo/releases/latest/download/islo.dmg">
           <svg><use href="#i-download"/></svg><span data-tr="islo. 2.6'yı indir" data-en="Download islo. 2.6">islo. 2.6'yı indir</span>
         </a>
-        <p class="hero-meta">2.6.7 · DMG · macOS 13+ · Universal</p>
+        <p class="hero-meta">2.6.8 · DMG · macOS 13+ · Universal</p>
       </div>
     </section>
 
