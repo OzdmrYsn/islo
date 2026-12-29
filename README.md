@@ -42,7 +42,7 @@
 ## Highlights
 
 - **Now playing:** Music, Spotify and YouTube Music in your browser, with artwork, synced lyrics and audio-output switching.
-- **AI coding agents:** see running Claude Code and Codex sessions, get told when they finish, and approve or deny their permission requests from the notch.
+- **AI coding agents:** see running Claude Code and Codex sessions, get told what they did and how long it took when they finish, and approve or deny their permission requests from the notch.
 - **Your day:** the next calendar event with a Join button, weather with rain alerts, and a timer with Pomodoro.
 - **Calls:** answer or decline calls from your iPhone or WhatsApp in the notch.
 - **Quick tools:** a file shelf with AirDrop, clipboard history, screenshot previews, download progress and Keep Awake.
