@@ -271,6 +271,8 @@ final class FloatingNotchWindowController: NSWindowController {
 
         if let panel = window as? FloatingNotchPanel {
             installRootView(in: panel)
+            // The rebuilt notch starts closed and never says so.
+            isSummoned = false
         }
     }
 

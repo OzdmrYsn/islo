@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import CoreAudio
 import Foundation
 
 enum MediaSource: String, Sendable {
@@ -215,33 +216,56 @@ private actor AppleScriptBridge {
         )
     }
 
-    /// Whether one of the browser's tabs is on YouTube Music. Chromium
-    /// browsers and Safari answer this the same way.
-    func hasYouTubeMusicTab(browser bundleIdentifier: String) throws -> Bool {
+    /// Whether `track` is playing in a YouTube Music tab. A tab that is
+    /// merely open doesn't make another tab's video a song: browsers put
+    /// what plays in the tab's title, so a different tab carrying the title
+    /// is the one that plays.
+    func isPlayingInYouTubeMusicTab(_ track: String, browser bundleIdentifier: String) throws -> Bool {
+        let titleProperty = bundleIdentifier == "com.apple.Safari" ? "name" : "title"
         let descriptor = try execute(
             """
-            if not (application id "\(bundleIdentifier)" is running) then return false
+            set found to {}
+            if not (application id "\(bundleIdentifier)" is running) then return found
             tell application id "\(bundleIdentifier)"
                 set windowCount to count of windows
                 repeat with windowIndex from 1 to windowCount
                     try
-                        set addresses to URL of tabs of window windowIndex
-                        repeat with anAddress in addresses
-                            try
-                                if (anAddress as text) contains "music.youtube.com" then return true
-                            end try
-                        end repeat
+                        set found to found & {{URL of tabs of window windowIndex, \(titleProperty) of tabs of window windowIndex}}
                     end try
                 end repeat
             end tell
-            return false
+            return found
             """,
             reusable: true
         )
-        return descriptor.booleanValue
+        let wanted = Self.comparable(track)
+        var hasMusicTab = false
+        var playsElsewhere = false
+        for windowIndex in stride(from: 1, through: descriptor.numberOfItems, by: 1) {
+            guard let window = descriptor.atIndex(windowIndex),
+                  let addresses = window.atIndex(1), let titles = window.atIndex(2) else { continue }
+            for tabIndex in stride(from: 1, through: addresses.numberOfItems, by: 1) {
+                let address = addresses.atIndex(tabIndex)?.stringValue ?? ""
+                let title = Self.comparable(titles.atIndex(tabIndex)?.stringValue ?? "")
+                let carriesTrack = !wanted.isEmpty && title.contains(wanted)
+                if URL(string: address)?.host == "music.youtube.com" || address.contains("//music.youtube.com") {
+                    if carriesTrack { return true }
+                    hasMusicTab = true
+                } else if carriesTrack {
+                    playsElsewhere = true
+                }
+            }
+        }
+        return hasMusicTab && !playsElsewhere
     }
 
-    func systemVolume() throws -> Double {
+    private static func comparable(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil)
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    /// nil when the output has no volume of its own to read (most displays).
+    func systemVolume() throws -> Double? {
         let descriptor = try execute(
             """
             use scripting additions
@@ -249,6 +273,8 @@ private actor AppleScriptBridge {
             """,
             reusable: true
         )
+        // "missing value" comes back as a type, not a number.
+        guard descriptor.descriptorType != typeType else { return nil }
         return min(max(descriptor.doubleValue / 100, 0), 1)
     }
 
@@ -692,7 +718,11 @@ private enum CoverLookup {
         guard let url = components?.url else { return nil }
         var request = URLRequest(url: url)
         request.timeoutInterval = 8
-        let (body, _) = try await URLSession.shared.data(for: request)
+        let (body, answer) = try await URLSession.shared.data(for: request)
+        // Asked too often or down: worth another try, unlike "no such song".
+        if let http = answer as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
         let songs = (try? JSONDecoder().decode(Response.self, from: body))?.results ?? []
 
         let match = songs.first { song in
@@ -714,7 +744,7 @@ private enum CoverLookup {
         }
         let (image, response) = try await URLSession.shared.data(from: coverURL)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
-            return nil
+            throw URLError(.badServerResponse)
         }
         return image.count <= 10_000_000 ? image : nil
     }
@@ -771,14 +801,22 @@ final class MediaManager: ObservableObject {
     @Published private(set) var artistName = ""
     @Published private(set) var albumName = ""
     @Published private(set) var artwork: NSImage?
-    @Published private(set) var isPlaying = false
+    @Published private(set) var isPlaying = false {
+        didSet {
+            // Paused time isn't played time: the estimate starts here.
+            if isPlaying, !oldValue { positionUpdatedAt = Date() }
+        }
+    }
     @Published private(set) var playbackPosition: TimeInterval = 0 {
         didSet { positionUpdatedAt = Date() }
     }
     /// When `playbackPosition` was last read, to estimate it in between.
     private(set) var positionUpdatedAt = Date()
     @Published private(set) var duration: TimeInterval = 0
-    @Published private(set) var volume: Double = 0
+    /// Read at once, so the first look isn't taken for a change.
+    @Published private(set) var volume: Double = SystemAudioOutput.volume() ?? 0
+    /// Displays and some interfaces have no volume the Mac can set.
+    @Published private(set) var hasVolumeControl = true
     @Published private(set) var isShuffleEnabled = false
     @Published private(set) var repeatMode: PlaybackRepeatMode = .off
     @Published private(set) var trackChangeRevision = 0
@@ -802,6 +840,10 @@ final class MediaManager: ObservableObject {
     private var lastSeenTrack: String?
     private var trackIdentifier = ""
     private var volumeRevision = 0
+    /// The output found to have no volume, so it isn't asked every second.
+    private var volumelessDevice: AudioDeviceID?
+    /// Reads of the shown player that failed in a row.
+    private var failedReads = 0
     private var permissionRetryAfter: [MediaSource: Date] = [:]
 
     var hasActiveTrack: Bool {
@@ -891,6 +933,15 @@ final class MediaManager: ObservableObject {
         } else if state != nil, player == source {
             isPlaying = false
         }
+        guard state != "stopped" else {
+            // Also what a player says as it quits; asked in that moment,
+            // macOS would open it again to answer.
+            Task {
+                try? await Task<Never, Never>.sleep(nanoseconds: 2_000_000_000)
+                await refresh()
+            }
+            return
+        }
         Task { await refresh() }
     }
 
@@ -934,6 +985,7 @@ final class MediaManager: ObservableObject {
         var snapshots: [MediaSnapshot] = []
         var selectedSnapshot: MediaSnapshot?
         var latestError: Error?
+        var sourceIsBusy = false
 
         for player in orderedPlayers {
             do {
@@ -949,20 +1001,35 @@ final class MediaManager: ObservableObject {
                 latestError = error
                 if isAutomationPermissionDenied(error) {
                     permissionRetryAfter[player] = now.addingTimeInterval(30)
+                } else if player == source {
+                    sourceIsBusy = true
                 }
             }
         }
 
         // Nothing playing in Music or Spotify: see whether YouTube Music is.
-        if selectedSnapshot == nil, let snapshot = await youTubeMusicSnapshot() {
-            if snapshot.isPlaying {
-                selectedSnapshot = snapshot
+        if selectedSnapshot == nil {
+            if let snapshot = await youTubeMusicSnapshot() {
+                if snapshot.isPlaying {
+                    selectedSnapshot = snapshot
+                } else if source == .youtubeMusic {
+                    snapshots.insert(snapshot, at: 0)
+                } else {
+                    snapshots.append(snapshot)
+                }
             } else if source == .youtubeMusic {
-                snapshots.insert(snapshot, at: 0)
-            } else {
-                snapshots.append(snapshot)
+                // Between two songs the entry can be empty for a moment.
+                sourceIsBusy = true
             }
         }
+
+        // A player that didn't answer this once keeps its song on screen;
+        // it goes only when it stays silent.
+        if selectedSnapshot == nil, sourceIsBusy, hasActiveTrack, failedReads < 3 {
+            failedReads += 1
+            return
+        }
+        failedReads = 0
 
         // Otherwise stay with a paused player, preferring one that has a track.
         let fallbackSnapshot = snapshots.first { !$0.trackName.isEmpty } ?? snapshots.first
@@ -984,7 +1051,7 @@ final class MediaManager: ObservableObject {
         }
         let owner = info.owner
         let identifier = [info.title, info.artist, info.album].joined(separator: "|")
-        guard await isYouTubeMusic(owner: owner, trackKey: owner + "|" + identifier) else {
+        guard await isYouTubeMusic(owner: owner, title: info.title, trackKey: owner + "|" + identifier) else {
             return nil
         }
         youTubeMusicOwner = owner
@@ -1010,7 +1077,7 @@ final class MediaManager: ObservableObject {
         )
     }
 
-    private func isYouTubeMusic(owner: String, trackKey: String) async -> Bool {
+    private func isYouTubeMusic(owner: String, title: String, trackKey: String) async -> Bool {
         guard !owner.isEmpty else { return false }
         if YouTubeMusicClient.isDedicatedApp(owner) { return true }
         guard YouTubeMusicClient.scriptableBrowsers.contains(owner) else { return false }
@@ -1024,7 +1091,7 @@ final class MediaManager: ObservableObject {
         if let retryDate = browserRetryAfter[owner], retryDate > Date() { return false }
 
         do {
-            let isMatch = try await bridge.hasYouTubeMusicTab(browser: owner)
+            let isMatch = try await bridge.isPlayingInYouTubeMusicTab(title, browser: owner)
             browserRetryAfter[owner] = nil
             youTubeMusicCheck = (trackKey, isMatch, Date())
             return isMatch
@@ -1039,11 +1106,20 @@ final class MediaManager: ObservableObject {
     private func refreshVolume() async {
         guard volumeWriteTask == nil else { return }
         if let current = SystemAudioOutput.volume() {
+            volumelessDevice = nil
+            if !hasVolumeControl { hasVolumeControl = true }
             if abs(current - volume) > 0.004 { volume = current }
             return
         }
+        let device = SystemAudioOutput.defaultDevice()
+        guard device == nil || device != volumelessDevice else { return }
         do {
             let current = try await bridge.systemVolume()
+            if hasVolumeControl != (current != nil) { hasVolumeControl = current != nil }
+            guard let current else {
+                volumelessDevice = device
+                return
+            }
             if current != volume { volume = current }
         } catch {
             lastError = readableMessage(for: error)
@@ -1207,7 +1283,11 @@ final class MediaManager: ObservableObject {
         trackIdentifier = snapshot.trackIdentifier
         if isPlaying != snapshot.isPlaying { isPlaying = snapshot.isPlaying }
         let position = min(snapshot.position, max(snapshot.duration, 0))
-        if playbackPosition != position { playbackPosition = position }
+        if playbackPosition != position {
+            playbackPosition = position
+        } else {
+            positionUpdatedAt = Date()
+        }
         if duration != snapshot.duration { duration = snapshot.duration }
         if isShuffleEnabled != snapshot.isShuffleEnabled { isShuffleEnabled = snapshot.isShuffleEnabled }
         if repeatMode != snapshot.repeatMode { repeatMode = snapshot.repeatMode }
@@ -1230,47 +1310,44 @@ final class MediaManager: ObservableObject {
         artworkTask?.cancel()
 
         artworkTask = Task { [weak self, bridge] in
-            let data: Data?
-
-            do {
-                switch snapshot.source {
-                case .appleMusic:
-                    data = try await bridge.appleMusicArtworkData()
-                case .spotify:
-                    guard let url = snapshot.artworkURL else { return }
-                    let (downloadedData, response) = try await URLSession.shared
-                        .data(from: url)
-
-                    if let httpResponse = response as? HTTPURLResponse,
-                       !(200..<300).contains(httpResponse.statusCode) {
+            // A cover that didn't arrive (no connection, or Music hasn't
+            // fetched it yet) is asked for again while the song is on.
+            for wait in [0, 3, 10, 30, 90] as [Double] {
+                if wait > 0 {
+                    try? await Task<Never, Never>.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                }
+                guard !Task.isCancelled, let self, self.artworkKey == key else { return }
+                do {
+                    let data = try await Self.artworkData(for: snapshot, bridge: bridge)
+                    guard !Task.isCancelled, self.artworkKey == key else { return }
+                    if let data, let image = NSImage(data: data) {
+                        self.artwork = image
                         return
                     }
-                    data = downloadedData.count <= 10_000_000
-                        ? downloadedData
-                        : nil
-                case .youtubeMusic:
-                    data = try await CoverLookup.cover(
-                        title: snapshot.trackName,
-                        artist: snapshot.artistName
-                    )
-                case .none:
-                    data = nil
+                    guard snapshot.source == .appleMusic else { return }
+                } catch {
+                    continue
                 }
-            } catch {
-                return
             }
+        }
+    }
 
-            guard
-                !Task.isCancelled,
-                let self,
-                self.artworkKey == key,
-                let data,
-                let image = NSImage(data: data)
-            else {
-                return
+    /// The cover, or nil when there is none; throws when asking failed.
+    private static func artworkData(for snapshot: MediaSnapshot, bridge: AppleScriptBridge) async throws -> Data? {
+        switch snapshot.source {
+        case .appleMusic:
+            return try await bridge.appleMusicArtworkData()
+        case .spotify:
+            guard let url = snapshot.artworkURL else { return nil }
+            let (data, response) = try await URLSession.shared.data(from: url)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw URLError(.badServerResponse)
             }
-
-            self.artwork = image
+            return data.count <= 10_000_000 ? data : nil
+        case .youtubeMusic:
+            return try await CoverLookup.cover(title: snapshot.trackName, artist: snapshot.artistName)
+        case .none:
+            return nil
         }
     }
 

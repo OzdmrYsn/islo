@@ -22,7 +22,8 @@ arrange_by = None
 icon_size = 112
 text_size = 13
 label_pos = "bottom"
-hide_extensions = ["islo.app"]
+# No hide_extensions: it marks the app with Finder info, which breaks the
+# strict signature check. Finder hides ".app" by itself.
 icon_locations = {
     "islo.app": (160, 238),
     "Applications": (480, 238),

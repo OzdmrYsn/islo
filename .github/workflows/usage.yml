@@ -31,9 +31,10 @@ jobs:
           set -euo pipefail
           gh api -H "Accept: application/vnd.github.raw" "repos/$REPO/contents/appcast.xml?ref=main" > appcast.xml
           xmllint --noout appcast.xml 2>/dev/null || python3 -c 'import xml.dom.minidom as x; x.parse("appcast.xml")'
-          feed=$(gh api "repos/$REPO/releases/tags/usage" \
-            --jq '[.assets[] | select(.name == "appcast.xml")][0] // {} | {count: (.download_count // 0), digest: (.digest // "")}')
-          count=$(jq .count <<< "$feed")
+          assets() { gh api "repos/$REPO/releases/tags/usage" --jq "[.assets[] | select(.name == \"$1\")][0] // {}"; }
+          feed=$(assets appcast.xml)
+          id=$(jq -r '.id // 0' <<< "$feed")
+          count=$(jq '.download_count // 0' <<< "$feed")
 
           git init -q stats
           git -C stats remote add origin "https://x-access-token:$GH_TOKEN@github.com/$REPO.git"
@@ -42,23 +43,39 @@ jobs:
           cd stats
           [ -f checks.json ] || echo '{"base": 0, "days": []}' > checks.json
 
-          # A replaced file starts counting from zero, so keep what the old one had.
-          if [ "$(jq -r .digest <<< "$feed")" != "sha256:$(sha256sum ../appcast.xml | cut -d' ' -f1)" ]; then
-            gh release upload usage ../appcast.xml --clobber --repo "$REPO"
-            jq --argjson count "$count" '.base += $count' checks.json > next.json
-            mv next.json checks.json
-            count=0
+          update() { jq "$@" checks.json > next.json && mv next.json checks.json; }
+          retry() { for wait in 2 5 15 30; do "$@" && return; sleep "${RETRY_WAIT:-$wait}"; done; "$@"; }
+          save() {
+            git add checks.json
+            git diff --cached --quiet && return
+            git -c user.name="github-actions[bot]" \
+                -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+                commit -q -m "$1"
+            retry git push -q origin stats
+          }
+
+          # What the current file has counted beyond what base already holds.
+          live=$(jq --argjson id "$id" --argjson count "$count" \
+            '[$count - (if .counted.id == $id then .counted.count else 0 end), 0] | max' checks.json)
+
+          # A replaced file starts counting from zero, so what the old one had
+          # is saved first. The new one is uploaded beside it and then takes
+          # its name: there is always a list to read, and a run that stops
+          # halfway is finished by the next one without counting twice.
+          if [ "$(jq -r '.digest // ""' <<< "$feed")" != "sha256:$(sha256sum ../appcast.xml | cut -d' ' -f1)" ]; then
+            update --argjson id "$id" --argjson count "$count" --argjson live "$live" \
+              '.base += $live | .counted = {id: $id, count: $count}'
+            save "Keep the count of the replaced update list"
+            live=0
+            cp ../appcast.xml ../appcast-next.xml
+            retry gh release upload usage ../appcast-next.xml --clobber --repo "$REPO"
+            next=$(assets appcast-next.xml | jq -r .id)
+            if [ "$id" != 0 ]; then retry gh api -X DELETE "repos/$REPO/releases/assets/$id" || true; fi
+            retry gh api -X PATCH "repos/$REPO/releases/assets/$next" -f name=appcast.xml --silent
           fi
 
           # One entry a day; the first one stands.
           day=$(TZ=Europe/Istanbul date +%F)
-          jq --arg day "$day" --arg at "$(date -u +%FT%TZ)" --argjson count "$count" \
-            'if any(.days[]; .date == $day) then . else .days += [{date: $day, at: $at, checks: (.base + $count)}] end' \
-            checks.json > next.json
-          mv next.json checks.json
-          git add checks.json
-          if git diff --cached --quiet; then echo "Nothing new for $day"; exit 0; fi
-          git -c user.name="github-actions[bot]" \
-              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -q -m "Update checks for $day"
-          git push -q origin stats
+          update --arg day "$day" --arg at "$(date -u +%FT%TZ)" --argjson live "$live" \
+            'if any(.days[]; .date == $day) then . else .days += [{date: $day, at: $at, checks: (.base + $live)}] end'
+          save "Update checks for $day"

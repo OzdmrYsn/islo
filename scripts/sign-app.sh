@@ -16,6 +16,10 @@ identity="${ISLO_SIGNING_IDENTITY:-islo Code Signing}"
 entitlements="$project_root/islo/islo.entitlements"
 
 if [[ "$identity" != "-" ]] && ! /usr/bin/security find-identity -p codesigning | grep -Fq "\"$identity\""; then
+    if [[ -n "${ISLO_RELEASE:-}" ]]; then
+        echo "Hata: \"$identity\" imzalama kimliği bulunamadı; bu imza olmadan yayın hazırlanmaz." >&2
+        exit 1
+    fi
     echo "Uyarı: \"$identity\" imzalama kimliği bulunamadı; ad-hoc imza kullanılıyor." >&2
     echo "Bu derlemeyle izinler (Erişilebilirlik vb.) güncellemede sıfırlanır." >&2
     identity="-"

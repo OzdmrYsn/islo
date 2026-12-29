@@ -61,11 +61,21 @@ struct AgentSession: Identifiable, Equatable {
     var hostBundleID: String?
     /// The agent's own record of the conversation, when its hooks name it.
     var transcriptPath: String?
+    /// When the user sent the prompt it is on.
+    var promptedAt: Date?
+    /// What its last turn came to, once it has finished.
+    var work: AgentWork?
 
     var project: String {
         let name = (cwd as NSString).lastPathComponent
         return name.isEmpty ? source.name : name
     }
+}
+
+/// A finished turn in a glance: how long it took and what it changed.
+struct AgentWork: Equatable {
+    var seconds: Int?
+    var changedFiles = 0
 }
 
 enum AgentEvent {
@@ -87,7 +97,10 @@ final class AgentHub: ObservableObject {
         didSet { updateWatchdog() }
     }
     @Published private(set) var pending: [AgentPermission] = []
-    /// Looks after working sessions that went quiet without a word.
+    /// When the app a session runs in was first reported as not running.
+    private var hostMissingSince: [String: Date] = [:]
+    /// Looks after sessions that went quiet, or were answered elsewhere,
+    /// without a word.
     private var watchdog: Timer?
 
     /// Told about everything worth a HUD.
@@ -151,11 +164,26 @@ final class AgentHub: ObservableObject {
         questionInputs.removeValue(forKey: permission.id)
         responders.removeValue(forKey: permission.id)?.finish(reply)
         pending.removeAll { $0.id == permission.id }
-        update(permission.sessionID) { session in
+        resumeWork(permission.sessionID)
+    }
+
+    /// Back to work, unless another of its requests still waits.
+    private func resumeWork(_ sessionID: String) {
+        guard !pending.contains(where: { $0.sessionID == sessionID }) else { return }
+        update(sessionID) { session in
             session.state = .working
             session.since = Date()
             session.note = ""
         }
+    }
+
+    /// Leaves the request to the agent's own prompt. Claude Code shows that
+    /// beside the notch's; Codex only once its hook has returned.
+    func handBack(_ permission: AgentPermission) {
+        guard permission.source == .codex, pending.contains(where: { $0.id == permission.id }) else { return }
+        questionInputs.removeValue(forKey: permission.id)
+        responders.removeValue(forKey: permission.id)?.finish(nil)
+        pending.removeAll { $0.id == permission.id }
     }
 
     /// Brings the session's terminal or editor to the front.
@@ -210,17 +238,22 @@ final class AgentHub: ObservableObject {
         case "UserPromptSubmit":
             responder.finish(nil)
             clearPending(for: sessionID)
-            update(sessionID) { $0.state = .working; $0.since = Date(); $0.note = "" }
+            update(sessionID) {
+                $0.state = .working
+                $0.since = Date()
+                $0.note = ""
+                $0.promptedAt = Date()
+                $0.work = nil
+            }
         case "Stop":
             responder.finish(nil)
             clearPending(for: sessionID)
-            let wasBusy = sessions.first { $0.id == sessionID }?.state != .finished
-            update(sessionID) {
-                $0.state = .finished
-                $0.since = Date()
-                $0.note = Self.oneLine(payload["last_assistant_message"] as? String ?? "")
-            }
-            if wasBusy, let session = sessions.first(where: { $0.id == sessionID }) { onEvent?(.finished(session)) }
+            finishTurn(sessionID, message: payload["last_assistant_message"] as? String ?? "")
+        case "StopFailure":
+            // The turn ended in an error (no connection, a usage limit).
+            responder.finish(nil)
+            clearPending(for: sessionID)
+            update(sessionID) { $0.state = .idle; $0.since = Date(); $0.note = "" }
         case "Notification":
             responder.finish(nil)
             let type = payload["notification_type"] as? String ?? ""
@@ -269,16 +302,51 @@ final class AgentHub: ObservableObject {
         }
     }
 
+    /// The turn is over: what it said, how long it took, what it changed.
+    private func finishTurn(_ sessionID: String, message: String) {
+        guard let before = sessions.first(where: { $0.id == sessionID }) else { return }
+        let now = Date()
+        let prompted = before.promptedAt
+        update(sessionID) {
+            $0.state = .finished
+            $0.since = now
+            $0.note = AgentReport.summary(of: message)
+            $0.promptedAt = nil
+            $0.work = AgentWork(seconds: prompted.map { max(0, Int(now.timeIntervalSince($0))) })
+        }
+        guard before.state != .finished else { return }
+        guard before.source == .claude, let prompted, let transcript = before.transcriptPath else {
+            announceFinished(sessionID, at: now)
+            return
+        }
+        Task { [weak self] in
+            let changed = await Task.detached(priority: .userInitiated) {
+                AgentReport.changedFiles(transcript: transcript, sessionID: sessionID, since: prompted)
+            }.value
+            self?.update(sessionID) { if $0.since == now { $0.work?.changedFiles = changed } }
+            self?.announceFinished(sessionID, at: now)
+        }
+    }
+
+    /// Unless a new prompt came in while the record was being read.
+    private func announceFinished(_ sessionID: String, at date: Date) {
+        guard let session = sessions.first(where: { $0.id == sessionID }), session.state == .finished, session.since == date else { return }
+        onEvent?(.finished(session))
+    }
+
     /// The hook went away before the notch answered: the request was settled
-    /// in the terminal, or it timed out.
+    /// in the terminal, or its wait ran out and the terminal still asks.
     private func disconnected(_ responder: AgentResponder) {
         guard let id = responder.permissionID, responders.removeValue(forKey: id) != nil else { return }
         guard let permission = pending.first(where: { $0.id == id }) else { return }
         questionInputs.removeValue(forKey: id)
         pending.removeAll { $0.id == id }
-        update(permission.sessionID) { session in
-            if session.state == .waiting { session.state = .working; session.since = Date(); session.note = "" }
+        guard sessions.first(where: { $0.id == permission.sessionID })?.state == .waiting else { return }
+        if responder.gaveUp {
+            update(permission.sessionID) { $0.since = Date() }
+            return
         }
+        resumeWork(permission.sessionID)
     }
 
     private func markWaiting(_ sessionID: String, note: String) {
@@ -304,35 +372,44 @@ final class AgentHub: ObservableObject {
                 AgentSession(id: id, source: source, cwd: cwd, state: .idle, since: Date(), note: "", hostBundleID: host),
                 at: 0
             )
-            if sessions.count > 12 { sessions = Array(sessions.prefix(12)) }
+            // The oldest one nobody is waiting on makes room.
+            if sessions.count > 12, let last = sessions.lastIndex(where: { $0.state == .finished || $0.state == .idle }) ?? sessions.indices.last {
+                clearPending(for: sessions[last].id)
+                sessions.remove(at: last)
+            }
         }
     }
 
     // MARK: Sessions that went quiet
 
-    /// An agent stopped with Esc, or a closed terminal, sends no hook, so
-    /// without this a session would show "working" for good.
+    /// An agent stopped with Esc, a closed terminal or a prompt answered in
+    /// the terminal sends no hook, so without this a session would show
+    /// "working" or "waiting" for good.
     private func updateWatchdog() {
-        let needed = sessions.contains { $0.state == .working }
-        if needed, watchdog == nil {
-            let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+        // Someone who just answered in the terminal is looking at the Mac.
+        let interval: TimeInterval? = sessions.contains { $0.state == .waiting } ? 4
+            : (sessions.contains { $0.state == .working } ? 30 : nil)
+        guard interval != watchdog?.timeInterval else { return }
+        watchdog?.invalidate()
+        watchdog = interval.map { interval in
+            let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.settleQuietSessions() }
             }
-            timer.tolerance = 5
-            watchdog = timer
-        } else if !needed, let watchdog {
-            watchdog.invalidate()
-            self.watchdog = nil
+            timer.tolerance = interval / 6
+            return timer
         }
     }
 
     private func settleQuietSessions() {
         let now = Date()
-        for session in sessions where session.state == .working {
+        for session in sessions where session.state == .working || session.state == .waiting {
             // The terminal or editor it ran in has quit.
-            if let host = session.hostBundleID,
-               NSRunningApplication.runningApplications(withBundleIdentifier: host).isEmpty {
+            if hasLostHost(session, now: now) {
                 forget(session)
+                continue
+            }
+            if session.state == .waiting {
+                settleWaiting(session)
                 continue
             }
             // Give a new prompt a moment to reach the record first.
@@ -342,9 +419,42 @@ final class AgentHub: ObservableObject {
             // Twenty quiet minutes with a record to watch (its subagents
             // count too), two hours without one.
             let stale = quiet > (lastWrite == nil ? 7_200 : 1_200)
-            if stale || session.transcriptPath.map(Self.endsInterrupted) == true {
+            if stale || session.transcriptPath.flatMap(AgentReport.ending)?.hasStopped == true {
                 update(session.id) { $0.state = .idle; $0.since = now; $0.note = "" }
             }
+        }
+    }
+
+    /// macOS can call a running app gone for a moment, so its word has to
+    /// hold for a while. A request with its hook still connected needs no
+    /// check: quitting the terminal ends the hook, and that is noticed.
+    private func hasLostHost(_ session: AgentSession, now: Date) -> Bool {
+        guard let host = session.hostBundleID, !pending.contains(where: { $0.sessionID == session.id }) else { return false }
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: host).isEmpty else {
+            hostMissingSince[host] = nil
+            return false
+        }
+        let since = hostMissingSince[host] ?? now
+        hostMissingSince[host] = since
+        return now.timeIntervalSince(since) >= 20
+    }
+
+    /// The prompt only the terminal shows was answered there: the record
+    /// goes on after it, or notes the Esc.
+    private func settleWaiting(_ session: AgentSession) {
+        guard !pending.contains(where: { $0.sessionID == session.id }), let transcript = session.transcriptPath else { return }
+        // Tools asked for alongside this one may still report just after it.
+        let answered = session.since.addingTimeInterval(3)
+        switch session.source {
+        case .claude:
+            guard let ending = AgentReport.ending(transcript), let date = ending.date, date > session.since else { return }
+            if ending.hasStopped {
+                update(session.id) { $0.state = .idle; $0.since = Date(); $0.note = "" }
+            } else if date > answered {
+                resumeWork(session.id)
+            }
+        case .codex:
+            if let date = Self.lastWrite(transcript: transcript, sessionID: session.id), date > answered { resumeWork(session.id) }
         }
     }
 
@@ -355,26 +465,7 @@ final class AgentHub: ObservableObject {
         func modified(_ path: String) -> Date? {
             (try? files.attributesOfItem(atPath: path))?[.modificationDate] as? Date
         }
-        var dates = [modified(transcript)].compactMap { $0 }
-        let subagents = ((transcript as NSString).deletingLastPathComponent as NSString)
-            .appendingPathComponent(sessionID + "/subagents")
-        for name in (try? files.contentsOfDirectory(atPath: subagents)) ?? [] where name.hasSuffix(".jsonl") {
-            if let date = modified((subagents as NSString).appendingPathComponent(name)) { dates.append(date) }
-        }
-        return dates.max()
-    }
-
-    /// Claude Code notes an Esc in the record and runs no Stop hook.
-    private static func endsInterrupted(_ transcript: String) -> Bool {
-        guard let handle = FileHandle(forReadingAtPath: transcript) else { return false }
-        defer { try? handle.close() }
-        guard let end = try? handle.seekToEnd() else { return false }
-        try? handle.seek(toOffset: end > 4_096 ? end - 4_096 : 0)
-        guard let data = try? handle.readToEnd() else { return false }
-        let lastLine = String(decoding: data, as: UTF8.self)
-            .split(separator: "\n", omittingEmptySubsequences: true)
-            .last ?? ""
-        return lastLine.contains("[Request interrupted by user")
+        return ([transcript] + AgentReport.subagentRecords(transcript: transcript, sessionID: sessionID)).compactMap(modified).max()
     }
 
     private func update(_ id: String, _ change: (inout AgentSession) -> Void) {
@@ -403,11 +494,17 @@ final class AgentHub: ObservableObject {
     /// The one thing worth reading before saying yes.
     private static func describe(tool: String, input: [String: Any]) -> String {
         for key in ["command", "file_path", "path", "url", "pattern", "query", "prompt", "description"] {
-            if let value = input[key] as? String, !value.isEmpty { return String(value.prefix(600)) }
+            if let value = input[key] as? String, !value.isEmpty { return bothEnds(value) }
         }
         guard let data = try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys]),
               let text = String(data: data, encoding: .utf8), text != "{}" else { return "" }
-        return String(text.prefix(600))
+        return bothEnds(text)
+    }
+
+    /// A very long command keeps its real end: what is hidden is its middle,
+    /// and the notch marks that with "…".
+    private static func bothEnds(_ text: String) -> String {
+        text.count > 4_000 ? text.prefix(2_000) + " … " + text.suffix(2_000) : text
     }
 
     private static func oneLine(_ text: String) -> String {
@@ -437,7 +534,12 @@ final class AgentHub: ObservableObject {
         case "working":
             update(id) { $0.state = .working; $0.since = Date(); $0.note = "" }
         case "finished":
-            update(id) { $0.state = .finished; $0.since = Date(); $0.note = "Testler geçti; değişiklikleri özetledim." }
+            update(id) {
+                $0.state = .finished
+                $0.since = Date()
+                $0.note = AgentReport.summary(of: "## Bitti\n**Giriş ekranındaki hata düzeldi:** `Enter` tuşu artık formu gönderiyor.\n\n- Boş alanlar kırmızıyla işaretleniyor\n- 42 testin hepsi geçti")
+                $0.work = AgentWork(seconds: 754, changedFiles: 3)
+            }
             if let session = sessions.first(where: { $0.id == id }) { onEvent?(.finished(session)) }
         case "waiting":
             markWaiting(id, note: "Claude senden bir cevap bekliyor")
@@ -473,6 +575,158 @@ final class AgentHub: ObservableObject {
     #endif
 }
 
+// MARK: - What the agent did
+
+/// Reads the end of an agent's answer and of Claude Code's own record of the
+/// session (one JSON object per line). Everything stays on this Mac.
+enum AgentReport {
+    /// How the record ends.
+    struct Ending {
+        var date: Date?
+        /// Stopped without a Stop hook: an Esc, or an API error.
+        var hasStopped: Bool
+    }
+
+    /// The start of an answer as plain text, short enough for the notch.
+    static func summary(of message: String) -> String {
+        var pieces: [String] = [], headings: [String] = []
+        var isCode = false, length = 0
+        for rawLine in message.split(whereSeparator: \.isNewline) {
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("```") || line.hasPrefix("~~~") { isCode.toggle(); continue }
+            // Tables and rules say nothing on one line.
+            guard !isCode, !line.isEmpty, !line.hasPrefix("|"), line.contains(where: { $0.isLetter || $0.isNumber }) else { continue }
+            let isHeading = line.hasPrefix("#")
+            line = line.replacingOccurrences(of: #"^(#+|>|[-*+•]|\d+[.)])\s+"#, with: "", options: .regularExpression)
+            line = plain(line)
+            guard !line.isEmpty else { continue }
+            if isHeading { headings.append(line); continue }
+            pieces.append(line)
+            length += line.count
+            if length > 260 { break }
+        }
+        if pieces.isEmpty { pieces = headings }
+        var text = ""
+        for piece in pieces {
+            if let last = text.last { text += ".!?:;,…".contains(last) ? " " : " · " }
+            text += piece
+        }
+        guard text.count > 240 else { return text }
+        let cut = text.prefix(240)
+        return (cut.lastIndex(of: " ").map { cut[..<$0] } ?? cut).trimmingCharacters(in: CharacterSet(charactersIn: " .,;:·")) + "…"
+    }
+
+    /// Markdown's marks taken off a line.
+    private static func plain(_ line: String) -> String {
+        var line = line
+        for (pattern, replacement) in [
+            (#"!?\[([^\]]*)\]\([^)]*\)"#, "$1"), (#"\*\*|__|`"#, ""), (#"(?<![\w*])\*(\S(?:[^*]*\S)?)\*(?![\w*])"#, "$1")
+        ] {
+            line = line.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+        }
+        return line.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The last thing said in the conversation. The record also holds
+    /// bookkeeping lines, which can follow it.
+    static func ending(_ transcript: String) -> Ending? {
+        guard let (lines, _) = tail(of: transcript, bytes: 262_144) else { return nil }
+        for line in lines.reversed() where isConversation(line) {
+            guard let entry = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                  ["user", "assistant"].contains(entry["type"] as? String ?? "") else { continue }
+            let content = (entry["message"] as? [String: Any])?["content"]
+            let texts = (content as? String).map { [$0] } ?? (content as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+            let interrupted = texts.contains { $0.hasPrefix("[Request interrupted by user") }
+            return Ending(date: date(entry), hasStopped: interrupted || entry["isApiErrorMessage"] as? Bool == true)
+        }
+        return nil
+    }
+
+    /// How many files the turn since `start` edited or wrote, its subagents'
+    /// included; temporary files and the agent's own notes don't count.
+    static func changedFiles(transcript: String, sessionID: String, since start: Date) -> Int {
+        let records = [transcript] + subagentRecords(transcript: transcript, sessionID: sessionID).filter { path in
+            let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+            return modified.map { $0 >= start } ?? false
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let ignored = ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/", home + "/.claude/"]
+        return records.reduce(into: Set<String>()) { $0.formUnion(edits(in: $1, since: start)) }
+            .filter { path in !ignored.contains { path.hasPrefix($0) } }
+            .count
+    }
+
+    static func subagentRecords(transcript: String, sessionID: String) -> [String] {
+        let folder = ((transcript as NSString).deletingLastPathComponent as NSString).appendingPathComponent(sessionID + "/subagents")
+        return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? [])
+            .filter { $0.hasSuffix(".jsonl") }
+            .map { (folder as NSString).appendingPathComponent($0) }
+    }
+
+    private static func edits(in transcript: String, since start: Date) -> Set<String> {
+        // Usually the last megabyte holds the whole turn; a long one is
+        // followed back up to sixteen.
+        var bytes: UInt64 = 1_048_576
+        while true {
+            guard let (lines, isWhole) = tail(of: transcript, bytes: bytes) else { return [] }
+            var paths: [String: String] = [:], failed: Set<String> = []
+            var reachedStart = isWhole
+            for line in lines.reversed() where isConversation(line) {
+                guard let entry = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { continue }
+                if let date = date(entry), date < start.addingTimeInterval(-2) {
+                    reachedStart = true
+                    break
+                }
+                let content = (entry["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
+                for block in content {
+                    if block["type"] as? String == "tool_use", let id = block["id"] as? String,
+                       ["Edit", "MultiEdit", "Write", "NotebookEdit"].contains(block["name"] as? String ?? ""),
+                       let input = block["input"] as? [String: Any],
+                       let path = (input["file_path"] ?? input["notebook_path"]) as? String {
+                        paths[id] = path
+                    } else if block["type"] as? String == "tool_result", block["is_error"] as? Bool == true,
+                              let id = block["tool_use_id"] as? String {
+                        failed.insert(id)
+                    }
+                }
+            }
+            if reachedStart || bytes >= 16_777_216 {
+                return Set(paths.filter { !failed.contains($0.key) }.values)
+            }
+            bytes *= 4
+        }
+    }
+
+    /// Cheap look before a line is parsed.
+    private static func isConversation(_ line: Substring) -> Bool {
+        line.contains("\"type\":\"assistant\"") || line.contains("\"type\":\"user\"")
+    }
+
+    private static func date(_ entry: [String: Any]) -> Date? {
+        (entry["timestamp"] as? String).flatMap(timestamps.date)
+    }
+
+    /// Safe to share: it is never changed once made.
+    nonisolated(unsafe) private static let timestamps: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    /// The whole lines in the last `bytes` of a file, and whether that is
+    /// all of it.
+    private static func tail(of path: String, bytes: UInt64) -> (lines: [Substring], isWhole: Bool)? {
+        guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
+        defer { try? handle.close() }
+        guard let end = try? handle.seekToEnd() else { return nil }
+        let isWhole = end <= bytes
+        guard (try? handle.seek(toOffset: isWhole ? 0 : end - bytes)) != nil, let data = try? handle.readToEnd() else { return nil }
+        var lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: true)
+        if !isWhole, !lines.isEmpty { lines.removeFirst() }
+        return (lines, isWhole)
+    }
+}
+
 // MARK: - Socket
 
 enum AgentSocket {
@@ -504,6 +758,8 @@ final class AgentResponder: @unchecked Sendable {
     fileprivate var source: DispatchSourceRead?
     /// Set on the main actor once the request is on screen.
     var permissionID: String?
+    /// The hook's wait ran out; the agent's own prompt is still open.
+    fileprivate(set) var gaveUp = false
 
     fileprivate init(fd: Int32, queue: DispatchQueue) {
         self.fd = fd
@@ -595,7 +851,11 @@ final class AgentSocketServer: @unchecked Sendable {
                 }
                 return
             }
-            guard !delivered else { return }
+            // Anything after the message says the hook stopped waiting.
+            guard !delivered else {
+                responder.gaveUp = true
+                return
+            }
             buffer.append(contentsOf: chunk[0..<count])
             // A megabyte without a newline is not a hook talking.
             guard buffer.count < 1_048_576 else {
@@ -663,7 +923,10 @@ enum AgentHookCLI {
         // the hook; no answer leaves the terminal's own prompt in charge.
         // Codex holds its prompt back meanwhile, so it gets a shorter wait.
         var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
-        guard poll(&descriptor, 1, source == "codex" ? 85_000 : 285_000) > 0 else { return }
+        guard poll(&descriptor, 1, source == "codex" ? 85_000 : 285_000) > 0 else {
+            _ = write(fd, "timeout\n", 8)
+            return
+        }
         var received = Data()
         var buffer = [UInt8](repeating: 0, count: 16_384)
         while !received.contains(0x0A), received.count < 1_048_576 {
@@ -753,6 +1016,10 @@ enum AgentIntegration {
         }
         return text.contains(executable) ? .connected : .elsewhere
     }
+
+    /// macOS runs an app opened straight from Downloads out of a temporary
+    /// folder; a hook pointing there would be gone after a restart.
+    static var runsFromTemporaryCopy: Bool { executable.contains("/AppTranslocation/") }
 
     static func connect(_ source: AgentSource) throws {
         var root = try read(source)

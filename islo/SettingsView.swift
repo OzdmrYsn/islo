@@ -848,9 +848,11 @@ struct SettingsView: View {
                 group { permissionRow(permission) }
             }
 
+            // Agents dims its own rows: with the feature off, its hooks can
+            // still be taken out of the agents' settings.
             featureOptions(feature)
-                .disabled(!isOn.wrappedValue)
-                .opacity(isOn.wrappedValue ? 1 : 0.45)
+                .disabled(!isOn.wrappedValue && feature != .agents)
+                .opacity(isOn.wrappedValue || feature == .agents ? 1 : 0.45)
 
             footnote(details(feature))
         }
@@ -921,6 +923,8 @@ struct SettingsView: View {
                     switchControl($settings.agentsApproveInNotch)
                 }
             }
+            .disabled(!settings.agentsEnabled)
+            .opacity(settings.agentsEnabled ? 1 : 0.45)
             group(text("Bağlantılar", "Connections"), footer: agentError ?? text("Codex, yeni bir kancayı ilk kez çalıştırmadan önce onay ister: Codex'te /hooks yazıp islo. satırını onayla.", "Codex asks before it runs a new hook: type /hooks in Codex and approve the islo. entry.")) {
                 agentConnectionRow(.claude, name: "Claude Code")
                 divider
@@ -967,7 +971,7 @@ struct SettingsView: View {
                         changeAgent(source, connect: true)
                     }
                     .buttonStyle(IsloButtonStyle(prominent: true, accent: accent, onAccent: onAccent))
-                    .disabled(status == .notInstalled)
+                    .disabled(status == .notInstalled || !settings.agentsEnabled)
                 } else {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 15, weight: .semibold))
@@ -978,6 +982,10 @@ struct SettingsView: View {
     }
 
     private func changeAgent(_ source: AgentSource, connect: Bool) {
+        guard !connect || !AgentIntegration.runsFromTemporaryCopy else {
+            agentError = text("Önce islo.'yu Uygulamalar klasörüne taşıyıp oradan aç; şu an geçici bir kopyası çalışıyor.", "Move islo. to the Applications folder and open it from there first; a temporary copy is running now.")
+            return
+        }
         do {
             if connect { try AgentIntegration.connect(source) } else { try AgentIntegration.disconnect(source) }
             agentError = nil
@@ -1243,7 +1251,7 @@ struct SettingsView: View {
         case .screenshots: text("Yeni ekran görüntüsü çentiğin altında önizlenir.", "New screenshots preview under the notch.")
         case .downloads: text("İndirme ilerlemesi kapalı çentikte bir halkayla.", "Download progress as a ring in the closed notch.")
         case .timer: text("Zamanlayıcı ve Pomodoro, geri sayımı çentikte.", "Timer and Pomodoro, counting down in the notch.")
-        case .agents: text("Claude Code ve Codex bitince haber verir; izinlerini çentikten verirsin.", "Claude Code and Codex tell you when they're done; you answer their permission requests in the notch.")
+        case .agents: text("Claude Code ve Codex bitince ne yaptığını söyler; izinlerini çentikten verirsin.", "Claude Code and Codex tell you what they did when they're done; you answer their permission requests in the notch.")
         case .shelf: text("Dosyaları çentiğe bırak, taşı ya da AirDrop'la.", "Drop files on the notch, move or AirDrop them.")
         case .clipboard: text("Son kopyaladığın metinler çentikte bir tık uzağında.", "The text you copied recently, one click away in the notch.")
         case .shortcuts: text("Seçtiğin kısayollar çentikte tek tıkla çalışır.", "Your picked shortcuts run in one click.")
@@ -1276,7 +1284,7 @@ struct SettingsView: View {
         case .shelf:
             text("Raftan kaldırmak dosyayı silmez. Otomatik temizleme süresini Raf sekmesinden seçebilirsin.", "Removing a file from the shelf never deletes it. Pick an auto-clear time in the Shelf tab.")
         case .agents:
-            text("Bağlantı, ajanın kendi ayar dosyasına islo.'yu çağıran bir kanca ekler; oradaki diğer kancalara dokunmaz ve ilk değişiklikten önce dosyanın yedeğini yanına koyar. Her şey bu Mac'in içinde kalır. islo. kapalıyken ya da sen yanıt vermezsen ajan her zamanki gibi terminalden sorar.", "Connecting adds a hook that calls islo. to the agent's own settings file; other hooks there are left alone, and a backup of the file is put beside it before the first change. Everything stays on this Mac. While islo. is closed, or if you don't answer, the agent asks in the terminal as usual.")
+            text("Bir iş bitince ajanın son mesajının başı, ne kadar sürdüğü ve Claude Code'da kaç dosyanın değiştiği görünür. Bağlantı, ajanın kendi ayar dosyasına islo.'yu çağıran bir kanca ekler; oradaki diğer kancalara dokunmaz ve ilk değişiklikten önce dosyanın yedeğini yanına koyar. Her şey bu Mac'in içinde kalır. islo. kapalıyken ya da sen yanıt vermezsen ajan her zamanki gibi terminalden sorar.", "When a task ends, you see the start of the agent's last message, how long it took and, for Claude Code, how many files changed. Connecting adds a hook that calls islo. to the agent's own settings file; other hooks there are left alone, and a backup of the file is put beside it before the first change. Everything stays on this Mac. While islo. is closed, or if you don't answer, the agent asks in the terminal as usual.")
         case .clipboard:
             text("Geçmiş yalnızca bellekte tutulur, diske yazılmaz ve islo. kapanınca silinir. Parola yöneticilerinin gizli olarak işaretlediği kopyalar alınmaz; işaretlenmemiş bir parola yine de görünebilir. Otomatik temizleme süresini Pano sekmesinden seçebilirsin.", "History stays in memory only, is never written to disk and is gone when islo. quits. Copies that password managers mark as concealed are skipped; an unmarked password can still show up. Pick an auto-clear time in the Clipboard tab.")
         case .shortcuts:
@@ -1286,7 +1294,7 @@ struct SettingsView: View {
         case .weather:
             text("Veriler ücretsiz Open-Meteo'dan gelir; konum izni gerekmez. Şehir, Mac'in saat diliminden bulunur ya da yukarıdan seçilir.", "Data comes from the free Open-Meteo service with no location permission. The city comes from your Mac's time zone, or pick one above.")
         case .lyrics:
-            text("Şarkı kartındaki söz düğmesine bas. Sözler ücretsiz LRCLIB'den gelir; bunun için şarkının adı ve sanatçısı oraya gönderilir.", "Press the lyrics button on the song card. Lyrics come from the free LRCLIB service, which receives the song's title and artist.")
+            text("Şarkı kartındaki söz düğmesine bas. Sözler ücretsiz LRCLIB'den gelir; bunun için şarkının adı, sanatçısı, albümü ve süresi oraya gönderilir.", "Press the lyrics button on the song card. Lyrics come from the free LRCLIB service, which receives the song's title, artist, album and length.")
         }
     }
 
@@ -1311,7 +1319,7 @@ struct SettingsView: View {
                 }
             }
 
-            group(text("Müzik uygulamaları", "Music apps")) {
+            group(text("Müzik uygulamaları", "Music apps"), footer: text("Tarayıcıda çalan YouTube Music'in kapak resmi, şarkının adı ve sanatçısıyla Apple'ın iTunes aramasından bulunur.", "Cover art for YouTube Music in a browser is looked up in Apple's iTunes search by the song's title and artist.")) {
                 ForEach(Array(AutomationTarget.allCases.enumerated()), id: \.element) { index, target in
                     if index > 0 { divider }
                     automationRow(target)
@@ -1466,7 +1474,7 @@ struct SettingsView: View {
     private func automationSubtitle(_ state: PermissionState) -> String {
         switch state {
         case .missing:
-            text("Kapalı; çalan şarkı gösterilemiyor. “Düzelt” macOS'un yeniden sormasını sağlar.", "Off, so the current song can't show. “Fix” makes macOS ask again.")
+            text("Kapalı; çalan şarkı gösterilemiyor. “Düzelt”, izni açacağın yeri gösterir.", "Off, so the current song can't show. “Fix” takes you to where you turn it on.")
         case .appClosed:
             text("Çalan şarkı için. Durumu, uygulama açıkken görünür.", "For the current song. Its status shows while the app is open.")
         case .appNotInstalled:
@@ -1518,8 +1526,14 @@ struct SettingsView: View {
             .background(cardBackground)
 
             group(text("Güncellemeler", "Updates")) {
-                row(text("Güncellemeleri denetle", "Check for updates"), subtitle: text("Yeni sürümler imzalı GitHub sürümlerinden gelir.", "New versions come from signed GitHub releases.")) {
-                    Button(text("Şimdi denetle", "Check now")) { updateManager.checkForUpdates() }
+                row(
+                    updateManager.availableVersion.map { text("islo. \($0) hazır", "islo. \($0) is ready") }
+                        ?? text("Güncellemeleri denetle", "Check for updates"),
+                    subtitle: text("Yeni sürümler imzalı GitHub sürümlerinden gelir.", "New versions come from signed GitHub releases.")
+                ) {
+                    Button(updateManager.availableVersion == nil ? text("Şimdi denetle", "Check now") : text("Güncelle", "Update")) {
+                        updateManager.checkForUpdates()
+                    }
                         .buttonStyle(primaryButton)
                         .disabled(!updateManager.canCheckForUpdates)
                 }
@@ -2287,7 +2301,7 @@ private struct StageDemoContent: View {
                         label(t("Şarj oluyor", "Charging"))
                     }
                 } trailing: {
-                    label("%64", tint: .green, digits: true)
+                    label(t("%64", "64%"), tint: .green, digits: true)
                 }
             case .download:
                 wings {
@@ -2296,7 +2310,7 @@ private struct StageDemoContent: View {
                         label("islo.dmg")
                     }
                 } trailing: {
-                    label("%62", tint: .green, digits: true)
+                    label(t("%62", "62%"), tint: .green, digits: true)
                 }
             case .timer:
                 wings {

@@ -152,6 +152,9 @@ struct DynamicNotchView: View {
     @State private var agentAnswers: [String: [String]] = [:]
     /// Requests sent to the terminal; the notch stops offering them.
     @State private var snoozedPermissions: Set<String> = []
+    @State private var echoShownAt = Date.distantPast
+    @State private var isMenuOpen = false
+    @State private var ownWindowClickMonitor: Any?
     @AppStorage("dashboard.lyrics.visible") private var showsLyrics = false
     @State private var showsOutputPicker = false
 
@@ -306,7 +309,7 @@ struct DynamicNotchView: View {
     /// Shown the moment files are picked up anywhere, so the notch can be
     /// aimed at, and while files hover over it.
     private var isFileDropHUDVisible: Bool {
-        settings.dashboardFileShelfEnabled && (
+        settings.dashboardFileShelfEnabled && !fileShelfManager.isOwnDragActive && (
             isFileDropTargeted || isShelfTileTargeted || isAirDropTileTargeted ||
                 (fileShelfManager.isFileDragActive && presentation == .idle)
         )
@@ -319,6 +322,8 @@ struct DynamicNotchView: View {
         guard settings.dashboardFileShelfEnabled else { return false }
         switch target {
         case .shelf:
+            // Something dragged out of the notch and let go over it again.
+            guard !fileShelfManager.isOwnDragActive else { return false }
             let accepted = fileShelfManager.receive(providers)
             if accepted {
                 isPinned = true
@@ -417,6 +422,10 @@ struct DynamicNotchView: View {
         }
         .onChange(of: settings.lyricsEnabled) { enabled in
             if !enabled { lyricsManager.reset() }
+        }
+        // Skipped while paused: no "now playing", but the lyrics follow.
+        .onChange(of: mediaManager.trackName) { _ in
+            if showsLyrics { loadLyrics() }
         }
         .onReceive(mediaManager.$volume.dropFirst().removeDuplicates()) { value in
             guard settings.dashboardCommandEchoEnabled else { return }
@@ -540,12 +549,26 @@ struct DynamicNotchView: View {
             // Files renamed, moved or binned since they were shelved.
             if section == .shelf { fileShelfManager.revalidate() }
         }
+        // A right-click menu reaches past the notch; the pointer on it hasn't
+        // left.
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)) { _ in isMenuOpen = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSMenu.didEndTrackingNotification)) { _ in isMenuOpen = false }
+        .onChange(of: canShowLevels) { commandEchoManager.setCanShowLevels($0) }
+        // Settings opens beside the notch, not under it.
+        .onReceive(NotificationCenter.default.publisher(for: .isloShowSettings)) { _ in
+            if presentation == .expanded { closeOpenNotch() }
+        }
         // macOS's banner only steps aside while the closed notch can show it.
         .onChange(of: presentation) { state in
             notificationMonitor.setNotchReady(state == .idle)
         }
         // A rebuilt view (display change) starts closed without a change.
-        .onAppear { notificationMonitor.setNotchReady(presentation == .idle) }
+        .onAppear {
+            notificationMonitor.setNotchReady(presentation == .idle)
+            commandEchoManager.setCanShowLevels(canShowLevels)
+            reofferRequest()
+            reofferPermission()
+        }
         .onReceive(notificationMonitor.$announcementRevision.dropFirst()) { _ in
             guard settings.dashboardNotificationsEnabled,
                   let latest = notificationMonitor.latest else { return }
@@ -1138,7 +1161,7 @@ struct DynamicNotchView: View {
     private func nowItems(now: Date) -> [NowItem] {
         var items: [NowItem] = []
         let events = settings.calendarEnabled && calendarManager.authorization == .granted
-            ? calendarManager.upcoming.filter { $0.end > now }
+            ? calendarManager.agenda(at: now).filter { !$0.isAllDay }
             : []
         let soon = events.first { $0.isOngoing(at: now) || $0.start.timeIntervalSince(now) <= 3600 }
 
@@ -1167,12 +1190,16 @@ struct DynamicNotchView: View {
         return items
     }
 
+    /// Nothing live: the forecast gets the whole pane.
+    private func isNowPaneQuiet(_ items: [NowItem]) -> Bool {
+        items.allSatisfy { if case .weather = $0 { true } else { false } }
+    }
+
     @ViewBuilder
     private func dashboardNowPane(now: Date) -> some View {
         let items = nowItems(now: now)
         let weather = settings.weatherEnabled ? weatherManager.snapshot : nil
-        // Nothing live: the forecast gets the whole pane.
-        let isQuiet = items.allSatisfy { if case .weather = $0 { true } else { false } }
+        let isQuiet = isNowPaneQuiet(items)
 
         if let weather, !weather.upcomingHours.isEmpty, showsHourlyWeather || isQuiet {
             hourlyWeatherStrip(weather)
@@ -1404,7 +1431,7 @@ struct DynamicNotchView: View {
     private func hourlyWeatherStrip(_ weather: WeatherSnapshot) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             if let rain = weather.rain {
-                Label(rainStartText(rain), systemImage: "umbrella.fill")
+                Label(rainStartText(rain), systemImage: rain.isSnow ? "snowflake" : "umbrella.fill")
                     .font(.system(size: 9.5, weight: .semibold))
                     .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1))
             } else {
@@ -1460,38 +1487,28 @@ struct DynamicNotchView: View {
     }
 
     private func hourLabel(_ date: Date) -> String {
-        formatted(date, template: settings.language == .turkish ? "HH" : "ha")
+        formatted(date, template: uses12HourClock ? "ha" : "HH")
     }
 
-    /// Icon, temperature and city; the tooltip has the day's range.
-    /// Clicking it swaps the agenda for the hourly forecast and back.
+    /// Icon and temperature; the tooltip has the city and the day's range.
+    /// Clicking it swaps the agenda for the hourly forecast and back; when
+    /// the forecast is there anyway, it's only a label.
     @ViewBuilder
     private var weatherChip: some View {
         if settings.weatherEnabled, let weather = weatherManager.snapshot {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) { showsHourlyWeather.toggle() }
-            } label: {
-            HStack(spacing: 4) {
-                if weather.rain != nil {
-                    Image(systemName: "umbrella.fill")
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1))
-                }
-                Image(systemName: WeatherManager.symbolName(code: weather.code, isDay: weather.isDay))
-                    .symbolRenderingMode(.multicolor)
-                    .font(.system(size: 11))
-                Text("\(Int(weather.temperature.rounded()))°")
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(primaryColor)
-                if !weather.upcomingHours.isEmpty {
-                    Image(systemName: showsHourlyWeather ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 7, weight: .bold))
-                        .foregroundStyle(primaryColor.opacity(0.4))
+            let isToggle = !weather.upcomingHours.isEmpty && !isNowPaneQuiet(nowItems(now: Date()))
+            Group {
+                if isToggle {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { showsHourlyWeather.toggle() }
+                    } label: {
+                        weatherChipLabel(weather, isToggle: true)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    weatherChipLabel(weather, isToggle: false)
                 }
             }
-            .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
             .help(
                 weather.locationName + " · "
                     + WeatherManager.summary(code: weather.code, turkish: settings.language == .turkish)
@@ -1502,12 +1519,34 @@ struct DynamicNotchView: View {
         }
     }
 
+    private func weatherChipLabel(_ weather: WeatherSnapshot, isToggle: Bool) -> some View {
+        HStack(spacing: 4) {
+            if let rain = weather.rain {
+                Image(systemName: rain.isSnow ? "snowflake" : "umbrella.fill")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1))
+            }
+            Image(systemName: WeatherManager.symbolName(code: weather.code, isDay: weather.isDay))
+                .symbolRenderingMode(.multicolor)
+                .font(.system(size: 11))
+            Text("\(Int(weather.temperature.rounded()))°")
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(primaryColor)
+            if isToggle {
+                Image(systemName: showsHourlyWeather ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(primaryColor.opacity(0.4))
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
     /// Two stacked cards: the next event and the one after it, or a way to
     /// connect the calendar when islo. can't read it yet.
     @ViewBuilder
     private func calendarSummaryCards(now: Date, separatorTitle: String?) -> some View {
         let events = settings.calendarEnabled && calendarManager.authorization == .granted
-            ? Array(calendarManager.upcoming.prefix(2))
+            ? Array(calendarManager.agenda(at: now).prefix(2))
             : []
 
         if settings.calendarEnabled, calendarManager.authorization == .notAsked {
@@ -1570,7 +1609,7 @@ struct DynamicNotchView: View {
                         .lineLimit(1)
                     Text(eventTimeText(event, now: now))
                         .font(.system(size: 8))
-                        .foregroundStyle(event.isOngoing(at: now) ? accent : primaryColor.opacity(0.48))
+                        .foregroundStyle(event.isOngoing(at: now) && !event.isAllDay ? accent : primaryColor.opacity(0.48))
                         .lineLimit(1)
                 }
 
@@ -1602,6 +1641,7 @@ struct DynamicNotchView: View {
     }
 
     private func eventTimeText(_ event: CalendarEventInfo, now: Date) -> String {
+        if event.isAllDay { return localized("Tüm gün", "All day") }
         if event.isOngoing(at: now) {
             return localized("Şimdi · bitiş \(dashboardTime(event.end))", "Now · until \(dashboardTime(event.end))")
         }
@@ -1615,7 +1655,7 @@ struct DynamicNotchView: View {
         if Calendar.current.isDateInTomorrow(event.start) {
             return localized("Yarın \(dashboardTime(event.start))", "Tomorrow \(dashboardTime(event.start))")
         }
-        return formatted(event.start, template: "EEEHHmm")
+        return formatted(event.start, template: uses12HourClock ? "EEEhmma" : "EEEHHmm")
     }
 
     // MARK: Calendar
@@ -1681,6 +1721,12 @@ struct DynamicNotchView: View {
                 )
             }
         }
+    }
+
+    /// The Mac's own clock setting; Turkish always reads 24 hours.
+    private var uses12HourClock: Bool {
+        settings.language != .turkish
+            && DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent)?.contains("a") == true
     }
 
     private func formatted(_ date: Date, template: String) -> String {
@@ -2384,6 +2430,15 @@ struct DynamicNotchView: View {
                             .foregroundStyle(session.state == .waiting ? Color.orange : primaryColor.opacity(0.55))
                             .lineLimit(1)
                     }
+                    if session.state == .finished, !session.note.isEmpty {
+                        Text(session.note)
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(primaryColor.opacity(0.82))
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.top, 2)
+                    }
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "arrow.up.forward")
@@ -2391,7 +2446,8 @@ struct DynamicNotchView: View {
                     .foregroundStyle(primaryColor.opacity(0.3))
             }
             .padding(.horizontal, 10)
-            .frame(height: 44)
+            .padding(.vertical, 7)
+            .frame(minHeight: 44)
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(primaryColor.opacity(0.07)))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
@@ -2459,9 +2515,16 @@ struct DynamicNotchView: View {
             .help(permission.detail)
     }
 
+    /// A request that has only just taken the notch isn't answered by a
+    /// click that was meant for what was there before.
+    private var isAnswerSettled: Bool {
+        !isCommandEchoVisible || Date().timeIntervalSince(echoShownAt) > 0.6
+    }
+
     @ViewBuilder
     private func agentAnswerButtons(_ permission: AgentPermission) -> some View {
         Button {
+            guard isAnswerSettled else { return }
             agentHub.resolve(permission, allow: true)
             if isCommandEchoVisible { dismissEcho() }
         } label: {
@@ -2475,6 +2538,7 @@ struct DynamicNotchView: View {
         }
         .buttonStyle(.plain)
         Button {
+            guard isAnswerSettled else { return }
             agentHub.resolve(permission, allow: false)
             if isCommandEchoVisible { dismissEcho() }
         } label: {
@@ -2532,6 +2596,7 @@ struct DynamicNotchView: View {
                 HStack(spacing: 6) {
                     ForEach(Array(question.options.enumerated()), id: \.offset) { position, option in
                         Button {
+                            guard isAnswerSettled else { return }
                             let answers = picked + [option]
                             if answers.count == permission.questions.count {
                                 agentHub.answer(permission, with: answers)
@@ -2569,6 +2634,7 @@ struct DynamicNotchView: View {
     /// The user would rather answer where the agent runs.
     private func sendToTerminal(_ permission: AgentPermission) {
         snoozedPermissions.insert(permission.id)
+        agentHub.handBack(permission)
         agentHub.focus(sessionID: permission.sessionID)
         if isCommandEchoVisible { dismissEcho() }
     }
@@ -2597,9 +2663,32 @@ struct DynamicNotchView: View {
         switch session.state {
         case .working: return localized("Çalışıyor · \(clock)", "Working · \(clock)")
         case .waiting: return localized("Seni bekliyor", "Waiting for you") + (session.note.isEmpty ? "" : " · \(session.note)")
-        case .finished: return localized("Bitti · \(relativeTime(session.since))", "Finished · \(relativeTime(session.since))") + (session.note.isEmpty ? "" : " · \(session.note)")
+        case .finished: return ([localized("Bitti · \(relativeTime(session.since))", "Finished · \(relativeTime(session.since))")] + agentWorkFacts(session)).joined(separator: " · ")
         case .idle: return localized("Hazır", "Ready")
         }
+    }
+
+    /// "12 dk sürdü", "3 dosya değişti": what is known of a finished turn.
+    private func agentWorkFacts(_ session: AgentSession) -> [String] {
+        guard let work = session.work else { return [] }
+        var facts: [String] = []
+        if let seconds = work.seconds {
+            let time = agentDuration(seconds)
+            facts.append(localized("\(time) sürdü", "took \(time)"))
+        }
+        if work.changedFiles > 0 {
+            facts.append(localized("\(work.changedFiles) dosya değişti", "\(work.changedFiles) file\(work.changedFiles == 1 ? "" : "s") changed"))
+        }
+        return facts
+    }
+
+    /// "40 sn", "12 dk", "1 sa 5 dk".
+    private func agentDuration(_ seconds: Int) -> String {
+        if seconds < 60 { return localized("\(max(seconds, 1)) sn", "\(max(seconds, 1))s") }
+        let minutes = Int((Double(seconds) / 60).rounded())
+        if minutes < 60 { return localized("\(minutes) dk", "\(minutes) min") }
+        let rest = minutes % 60
+        return localized("\(minutes / 60) sa", "\(minutes / 60)h") + (rest == 0 ? "" : localized(" \(rest) dk", " \(rest)m"))
     }
 
     /// The agent's mark in a tile whose colour says how it is doing.
@@ -2647,6 +2736,68 @@ struct DynamicNotchView: View {
         }
     }
 
+    /// A finished turn with something to say: the start of its answer, how
+    /// long it took and how many files it changed.
+    private func agentReportHUD(_ session: AgentSession) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                HStack(spacing: 7) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.green)
+                    Text(commandEchoTitle)
+                        .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: layout.hasCameraHousing ? commandEchoWingWidth : .infinity, alignment: .leading)
+                if layout.hasCameraHousing {
+                    Color.clear.frame(width: layout.cameraHousingWidth).accessibilityHidden(true)
+                }
+                Text(session.project)
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
+                    .frame(maxWidth: layout.hasCameraHousing ? commandEchoWingWidth : .infinity, alignment: .trailing)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: layout.hasCameraHousing ? layout.notchBandHeight : 34)
+
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(session.note)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.92))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Text(agentWorkFacts(session).joined(separator: " · "))
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(localized("Aç", "Open"))
+                    .font(.system(size: 10.5, weight: .bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 12)
+                    .frame(height: 22)
+                    .background(Capsule().fill(Color.white))
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+            .frame(maxHeight: .infinity)
+        }
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            agentHub.focus(sessionID: session.id)
+            dismissEcho()
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .onHover(perform: echoHoverChanged)
+    }
+
     /// "Finished" and "waiting": who, which project, and a way to it.
     private func agentHUD(_ session: AgentSession, isWaiting: Bool) -> some View {
         HStack(spacing: 0) {
@@ -2673,8 +2824,9 @@ struct DynamicNotchView: View {
             }
 
             HStack(spacing: 6) {
-                if !session.note.isEmpty {
-                    Text(session.note)
+                let detail = isWaiting ? session.note : agentWorkFacts(session).joined(separator: " · ")
+                if !detail.isEmpty {
+                    Text(detail)
                         .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(.white.opacity(0.55))
                         .lineLimit(1)
@@ -2725,6 +2877,8 @@ struct DynamicNotchView: View {
             }
             .padding(.horizontal, 18)
             .frame(height: layout.hasCameraHousing ? layout.notchBandHeight : 34)
+            .contentShape(Rectangle())
+            .onTapGesture { openDashboard(at: .agents) }
 
             VStack(alignment: .leading, spacing: 8) {
                 if permission.questions.isEmpty {
@@ -2871,7 +3025,7 @@ struct DynamicNotchView: View {
         .padding(6)
         .background(tileShape.fill(primaryColor.opacity(0.06)))
         .contentShape(tileShape)
-        .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
+        .onDrag { fileShelfManager.dragOut(url) }
         .onTapGesture { fileShelfManager.reveal(url) }
         .help(url.lastPathComponent)
         .contextMenu {
@@ -2974,7 +3128,7 @@ struct DynamicNotchView: View {
                     clipboardHistoryManager.copy(entry)
                 }
             }
-            Text(entry.text)
+            Text(entry.preview)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(primaryColor)
                 .lineLimit(4)
@@ -3004,7 +3158,7 @@ struct DynamicNotchView: View {
                         .foregroundStyle(primaryColor.opacity(0.4))
                         .lineLimit(1)
                 }
-                Text(entry.text)
+                Text(entry.preview)
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(primaryColor.opacity(0.85))
                     .lineLimit(2)
@@ -3355,6 +3509,8 @@ struct DynamicNotchView: View {
         }
         .buttonStyle(.plain)
         .help(dashboardSectionLabel(section))
+        .accessibilityLabel(Text(dashboardSectionLabel(section)))
+        .accessibilityValue(Text(badge > 0 ? "\(badge)" : ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -3581,7 +3737,8 @@ struct DynamicNotchView: View {
         case .unavailable:
             return (-4, localized("Sözlere şu an ulaşılamıyor", "Lyrics are unavailable right now"), localized("LRCLIB meşgul · birazdan yeniden denenecek", "LRCLIB is busy · trying again shortly"))
         case .idle:
-            return (-6, mediaManager.hasActiveTrack ? "♪" : localized("Çalan bir şey yok", "Nothing playing"), "")
+            // With nothing playing, the title above already says so.
+            return (-6, mediaManager.hasActiveTrack ? "♪" : "", "")
         }
     }
 
@@ -3717,7 +3874,7 @@ struct DynamicNotchView: View {
                         dismissEcho()
                     }
             } else if case .agentFinished(let session) = displayedEcho {
-                agentHUD(session, isWaiting: false)
+                if session.note.isEmpty { agentHUD(session, isWaiting: false) } else { agentReportHUD(session) }
             } else if case .agentWaiting(let session) = displayedEcho {
                 agentHUD(session, isWaiting: true)
             } else if case .agentPermission(let permission) = displayedEcho {
@@ -3737,7 +3894,7 @@ struct DynamicNotchView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 HStack(spacing: 7) {
-                    Image(systemName: "cloud.rain.fill")
+                    Image(systemName: outlook.isSnow ? "cloud.snow.fill" : "cloud.rain.fill")
                         .symbolRenderingMode(.multicolor)
                         .font(.system(size: 13))
                     Text(rainStartText(outlook))
@@ -3748,7 +3905,7 @@ struct DynamicNotchView: View {
                 if layout.hasCameraHousing {
                     Color.clear.frame(width: layout.cameraHousingWidth).accessibilityHidden(true)
                 }
-                Text(outlook.chance.map { localized("%\($0) olasılık", "\($0)% chance") } ?? localized("Şemsiyeni al", "Take an umbrella"))
+                Text(outlook.chance.map { localized("%\($0) olasılık", "\($0)% chance") } ?? rainAdvice(outlook))
                     .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(.white.opacity(0.55))
                     .lineLimit(1)
@@ -3786,9 +3943,19 @@ struct DynamicNotchView: View {
 
     private func rainStartText(_ outlook: RainOutlook) -> String {
         let minutes = Int((outlook.start.timeIntervalSinceNow / 60).rounded())
-        guard minutes >= 5 else { return localized("Yağmur başlamak üzere", "Rain is about to start") }
+        guard minutes >= 5 else {
+            return outlook.isSnow
+                ? localized("Kar başlamak üzere", "Snow is about to start")
+                : localized("Yağmur başlamak üzere", "Rain is about to start")
+        }
         let rounded = max(5, (minutes + 2) / 5 * 5)
-        return localized("\(rounded) dk sonra yağmur", "Rain in \(rounded) min")
+        return outlook.isSnow
+            ? localized("\(rounded) dk sonra kar", "Snow in \(rounded) min")
+            : localized("\(rounded) dk sonra yağmur", "Rain in \(rounded) min")
+    }
+
+    private func rainAdvice(_ outlook: RainOutlook) -> String {
+        outlook.isSnow ? localized("Sıkı giyin", "Bundle up") : localized("Şemsiyeni al", "Take an umbrella")
     }
 
     /// A meeting is about to start: its title and time on the left, Join
@@ -3892,7 +4059,7 @@ struct DynamicNotchView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 0.5))
                 .contentShape(Rectangle())
-                .onDrag { NSItemProvider(contentsOf: capture.url) ?? NSItemProvider() }
+                .onDrag { fileShelfManager.dragOut(capture.url) }
                 .onTapGesture {
                     NSWorkspace.shared.open(capture.url)
                     dismissEcho()
@@ -3909,8 +4076,10 @@ struct DynamicNotchView: View {
                         echoAction("doc.on.doc", localized("Kopyala", "Copy"), id: "copy") {
                             copyScreenshot(capture)
                         }
-                        echoAction("tray.and.arrow.down", localized("Rafa ekle", "Shelf"), id: "shelf") {
-                            fileShelfManager.add(capture.url)
+                        if settings.dashboardFileShelfEnabled {
+                            echoAction("tray.and.arrow.down", localized("Rafa ekle", "Shelf"), id: "shelf") {
+                                fileShelfManager.add(capture.url)
+                            }
                         }
                         echoAction("folder", localized("Göster", "Show"), id: "show", closes: true) {
                             NSWorkspace.shared.activateFileViewerSelecting([capture.url])
@@ -4421,8 +4590,17 @@ struct DynamicNotchView: View {
                 Text(item.headline)
                     .font(.system(size: 11, weight: .semibold))
                     .lineLimit(1)
+                if isAgentLive, agentHub.waitingCount > 0 {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.orange)
+                        .help(localized("Bir ajan seni bekliyor", "An agent is waiting for you"))
+                }
             }
-            .frame(maxWidth: layout.hasCameraHousing ? commandEchoWingWidth : .infinity, alignment: .leading)
+            .frame(maxWidth: layout.hasCameraHousing ? commandEchoWingWidth : .infinity, maxHeight: .infinity, alignment: .leading)
+            // The way into the dashboard while the call has the notch.
+            .contentShape(Rectangle())
+            .onTapGesture { openDashboard(at: isAgentLive && agentHub.waitingCount > 0 ? .agents : .home) }
             if layout.hasCameraHousing {
                 Color.clear.frame(width: layout.cameraHousingWidth).accessibilityHidden(true)
             }
@@ -4745,7 +4923,7 @@ struct DynamicNotchView: View {
         case .mediaSkip: localized("Parça değiştiriliyor", "Changing track")
         case .trackChanged: artistTitle
         case .notification(let item), .request(let item): item.headline
-        case .rain: localized("Şemsiyeni al", "Take an umbrella")
+        case .rain(let outlook): rainAdvice(outlook)
         case .agentFinished(let session), .agentWaiting(let session): session.project
         case .agentPermission(let permission): permission.project
         case .updateAvailable: localized("Güncellemek için tıkla", "Click to update")
@@ -4804,6 +4982,8 @@ struct DynamicNotchView: View {
         case .screenshot: isAllowed = settings.dashboardCommandEchoEnabled && !settings.screenshotPreviewEnabled
         // Its own switch; not tied to the volume/brightness HUD.
         case .trackChanged: isAllowed = settings.showOnTrackChange
+        // The keys work without a player too; there is no next track then.
+        case .mediaSkip: isAllowed = settings.dashboardCommandEchoEnabled && mediaManager.hasActiveTrack
         default: isAllowed = settings.dashboardCommandEchoEnabled
         }
         guard isAllowed else { return }
@@ -4828,12 +5008,20 @@ struct DynamicNotchView: View {
         // macOS's own banner is held back meanwhile, so covering it would
         // leave nowhere to answer. Notifications still collect in their tab.
         if isCommandEchoVisible, case .request = displayedEcho, displayedEcho.isImportant, !continuesRequest { return }
+        // One request at a time: the next one waits its turn (it is offered
+        // when the notch is free) instead of swapping in under the pointer.
+        if isCommandEchoVisible, case .agentPermission(let new) = incoming, case .agentPermission(let shown) = displayedEcho,
+           new.id != shown.id, agentHub.pending.contains(where: { $0.id == shown.id }) { return }
+        // Nor does it cover a call under way, whose buttons are in the
+        // notch; the call shows that an agent waits.
+        if isCommandEchoVisible, case .agentPermission = incoming, case .request = displayedEcho { return }
         commandEchoTask?.cancel()
         // A HUD swapped out under the pointer never reports the hover
         // ending; the new one starts clean so it can dismiss itself.
         isEchoHovered = false
         displayedEcho = incoming
         displayedEchoRevision &+= 1
+        echoShownAt = Date()
         echoActionDone = nil
         let echoAnimation: Animation = reduceMotion
             ? .easeOut(duration: 0.12)
@@ -4855,7 +5043,8 @@ struct DynamicNotchView: View {
         case .screenshotPreview: duration = 7
         case .downloadFinished: duration = 6
         case .rain: duration = 7
-        case .agentFinished: duration = 6
+        // Long enough to read what it did.
+        case .agentFinished(let session): duration = session.note.isEmpty ? 6 : 10
         case .updateAvailable: duration = 9
         case .agentWaiting: duration = 9
         // Stays while the agent waits; a click or the terminal ends it.
@@ -4923,16 +5112,23 @@ struct DynamicNotchView: View {
         }
     }
 
+    /// A volume or brightness bar has somewhere to show.
+    private var canShowLevels: Bool {
+        presentation == .idle && !(isCommandEchoVisible && displayedEcho.isImportant)
+    }
+
     private func dismissEcho() {
         isEchoHovered = false
         scheduleEchoHide(after: 0)
     }
 
-    /// HUDs with buttons; hovering them must not open the dashboard.
+    /// HUDs that a click acts on; hovering them must not open the dashboard,
+    /// or it would take their place just before the click lands.
     private var isInteractiveEchoVisible: Bool {
         guard isCommandEchoVisible else { return false }
         switch displayedEcho {
-        case .screenshotPreview, .downloadFinished, .upcomingEvent, .rain, .agentFinished, .agentWaiting, .agentPermission, .updateAvailable, .request: return true
+        case .screenshotPreview, .downloadFinished, .upcomingEvent, .rain, .agentFinished, .agentWaiting, .agentPermission, .updateAvailable, .request,
+             .notification, .timerFinished: return true
         default: return false
         }
     }
@@ -5073,6 +5269,7 @@ struct DynamicNotchView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(Text(mediaManager.isPlaying ? localized("Duraklat", "Pause") : localized("Çal", "Play")))
             .disabled(!mediaManager.hasActiveTrack)
             .opacity(mediaManager.hasActiveTrack ? 1 : 0.45)
 
@@ -5138,7 +5335,7 @@ struct DynamicNotchView: View {
     }
 
     private var volumeSection: some View {
-        let volume = min(max(mediaManager.volume, 0), 1)
+        let volume = mediaManager.hasVolumeControl ? min(max(mediaManager.volume, 0), 1) : 1
 
         return HStack(spacing: 7) {
             Image(systemName: volumeSymbol(for: volume))
@@ -5155,6 +5352,17 @@ struct DynamicNotchView: View {
                 onEditingChanged: updateInteraction
             )
             .accessibilityLabel(Text(localized("Ses düzeyi", "System volume")))
+        }
+        // Most displays set their own volume; a slider that springs back
+        // would look broken.
+        .allowsHitTesting(mediaManager.hasVolumeControl)
+        .opacity(mediaManager.hasVolumeControl ? 1 : 0.35)
+        .overlay {
+            if !mediaManager.hasVolumeControl {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .help(localized("Bu çıkışın sesi Mac'ten ayarlanmıyor; kendi düğmesini kullan.", "This output's volume can't be set from the Mac; use its own controls."))
+            }
         }
     }
 
@@ -5492,6 +5700,16 @@ struct DynamicNotchView: View {
                 closeOpenNotch()
             }
         }
+        // A click in one of islo.'s own windows (Settings) counts too; a
+        // menu's or a popover's window belongs to the notch.
+        ownWindowClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { event in
+            if let window = event.window, window.level == .normal {
+                Task { @MainActor in
+                    if presentation == .expanded { closeOpenNotch() }
+                }
+            }
+            return event
+        }
         autoCloseTask = Task { @MainActor in
             var hasVisited = false
             var outsideSince: Date?
@@ -5509,6 +5727,7 @@ struct DynamicNotchView: View {
                 guard hasVisited,
                       settings.activationMode != .click,
                       !isInteracting,
+                      !isMenuOpen,
                       NSEvent.pressedMouseButtons == 0 else {
                     outsideSince = nil
                     continue
@@ -5529,6 +5748,10 @@ struct DynamicNotchView: View {
         if let outsideClickMonitor {
             NSEvent.removeMonitor(outsideClickMonitor)
             self.outsideClickMonitor = nil
+        }
+        if let ownWindowClickMonitor {
+            NSEvent.removeMonitor(ownWindowClickMonitor)
+            self.ownWindowClickMonitor = nil
         }
     }
 
@@ -5673,6 +5896,12 @@ struct DynamicNotchView: View {
                 : min(480, layout.screenWidth - 24)
             let height = (layout.hasCameraHousing ? layout.notchBandHeight : 34) + 92
             return CGSize(width: width, height: height)
+        }
+        if case .agentFinished(let session) = displayedEcho, !session.note.isEmpty {
+            let width = layout.hasCameraHousing
+                ? min(max(layout.cameraHousingWidth + 380, 560), layout.screenWidth - 24)
+                : min(480, layout.screenWidth - 24)
+            return CGSize(width: width, height: (layout.hasCameraHousing ? layout.notchBandHeight : 34) + 66)
         }
         if case .screenshotPreview = displayedEcho {
             let width = layout.hasCameraHousing

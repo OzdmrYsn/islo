@@ -63,6 +63,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             AgentHub.shared.isNotchVisible = visible
         }
 
+        commandEchoManager.$canShowLevels
+            .sink { [weak self] can in self?.systemHUDInterceptor.canShowLevels = can }
+            .store(in: &cancellables)
+
         windowController.showWindow(nil)
         mediaManager.startMonitoring()
         commandEchoManager.startMonitoring()
@@ -72,9 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         installDebugHooks()
         #endif
         AgentHub.shared.onEvent = { [weak self] event in self?.commandEchoManager.showAgent(event) }
-        updateManager.$availableVersion
-            .compactMap { $0 }
-            .removeDuplicates()
+        updateManager.announcements
             .receive(on: RunLoop.main)
             .sink { [weak self] version in self?.commandEchoManager.showUpdateAvailable(version) }
             .store(in: &cancellables)
@@ -180,8 +182,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         launchAtLoginMenuItem?.state = settings.launchAtLogin ? .on : .off
         checkForUpdatesMenuItem?.isEnabled = updateManager.canCheckForUpdates
+        checkForUpdatesMenuItem?.title = updateMenuTitle
         settings.refreshPermissionState()
         updateMissingPermissionMenuItems()
+    }
+
+    /// The notch says a new version is out for a few seconds; the menu keeps
+    /// saying it until the user has looked.
+    private var updateMenuTitle: String {
+        if let version = updateManager.availableVersion {
+            return localized("islo. \(version) Hazır · Güncelle…", "Update to islo. \(version)…")
+        }
+        return localized("Güncellemeleri Denetle…", "Check for Updates…")
     }
 
     private func updateMissingPermissionMenuItems() {
@@ -353,7 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             )
         )
         let updateItem = menuItem(
-            title: localized("Güncellemeleri Denetle…", "Check for Updates…"),
+            title: updateMenuTitle,
             action: #selector(checkForUpdates)
         )
         updateItem.isEnabled = updateManager.canCheckForUpdates
@@ -691,6 +703,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             clipboardHistoryManager.debugInject("Yeni kopyalanan metin", age: 0)
         case "clip-old":
             clipboardHistoryManager.debugInject("2 saat önce kopyalanan metin", age: 7_200)
+        case "snow":
+            WeatherManager.shared.debugRain(isSnow: true)
         case "rain":
             WeatherManager.shared.debugRain()
         case let command where command.hasPrefix("privacy:"):

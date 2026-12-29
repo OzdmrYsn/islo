@@ -6,6 +6,7 @@ import CoreMediaIO
 import Darwin
 import EventKit
 import IOKit.ps
+import Network
 import QuickLookThumbnailing
 
 // MARK: - Calendar
@@ -52,7 +53,22 @@ final class CalendarManager: ObservableObject {
 
     private init() {}
 
-    var nextEvent: CalendarEventInfo? { upcoming.first }
+    /// What to show first: a meeting about to start comes before one that
+    /// has been running for hours, then the rest of today, all-day events,
+    /// and tomorrow.
+    func agenda(at now: Date = Date()) -> [CalendarEventInfo] {
+        let calendar = Calendar.current
+        func rank(_ event: CalendarEventInfo) -> Int {
+            if event.isAllDay { return 3 }
+            if event.isOngoing(at: now) { return 1 }
+            if event.start.timeIntervalSince(now) <= 3_600 { return 0 }
+            return calendar.isDate(event.start, inSameDayAs: now) ? 2 : 4
+        }
+        return (upcoming.filter { $0.end > now } + today.filter(\.isAllDay))
+            .map { (rank($0), $0) }
+            .sorted { ($0.0, $0.1.start) < ($1.0, $1.1.start) }
+            .map(\.1)
+    }
 
     func setEnabled(_ enabled: Bool) {
         guard enabled != isEnabled else { return }
@@ -416,6 +432,8 @@ final class AudioDeviceManager: ObservableObject {
         reload()
         guard currentOutputID != handledOutputID else { return }
         handledOutputID = currentOutputID
+        // Headphones taken off again before their battery was read.
+        batteryTask?.cancel()
         // The battery read runs system_profiler (a second or more of CPU);
         // only worth it when the headphones HUD will show it.
         guard let device = currentOutput, device.isBluetooth,
@@ -434,7 +452,7 @@ final class AudioDeviceManager: ObservableObject {
                 guard !Task.isCancelled else { return }
                 battery = await Self.battery(for: device) ?? battery
             }
-            guard !Task.isCancelled, let self else { return }
+            guard !Task.isCancelled, let self, self.currentOutputID == device.id else { return }
             self.lastHeadphones = battery ?? HeadphoneBattery(
                 name: device.name, symbolName: device.symbolName,
                 left: nil, right: nil, caseLevel: nil, main: nil
@@ -815,7 +833,7 @@ final class LyricsManager: ObservableObject {
     private init() {}
 
     func load(title: String, artist: String, album: String, duration: TimeInterval) {
-        let key = Self.cacheKey(title: title, artist: artist)
+        let key = Self.cacheKey(title: title, artist: artist, duration: duration)
         // Same song: nothing to do, unless LRCLIB was busy (asking again by
         // hand, e.g. with the lyrics button, shouldn't have to wait).
         guard key != trackKey || [.unavailable, .offline, .failed].contains(state) else { return }
@@ -853,8 +871,10 @@ final class LyricsManager: ObservableObject {
                     self.state = .failed
                     return
                 }
+                // Twice as long each time: 15 s, 30 s, 1 min, 2 min.
+                let wait = Self.retryDelay * pow(2, Double(self.retries))
                 self.retries += 1
-                try? await Task.sleep(nanoseconds: UInt64(Self.retryDelay * 1_000_000_000))
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
                 guard !Task.isCancelled, self.trackKey == key else { return }
                 self.state = .loading
                 self.fetch(key: key, title: title, artist: artist, album: album, duration: duration)
@@ -897,8 +917,10 @@ final class LyricsManager: ObservableObject {
         return min(max(Int(progress * Double(lineCount)), 0), lineCount - 1)
     }
 
-    private static func cacheKey(title: String, artist: String) -> String {
-        "\(artist.lowercased())|\(title.lowercased())"
+    /// The length is part of it: a live or extended version often has the
+    /// same title, but its lines come at other times.
+    private static func cacheKey(title: String, artist: String, duration: TimeInterval) -> String {
+        "\(artist.lowercased())|\(title.lowercased())|\(Int(duration.rounded()))"
     }
 
     /// Parses LRC lines such as "[01:02.50]text"; a line may carry several
@@ -968,6 +990,9 @@ enum LyricsSource {
                 // Every other attempt would fail the same way.
                 return .offline
             case .unavailable:
+                // The exact lookup can be the only slow one, so a search is
+                // still tried; two in a row mean the server is down.
+                if wasUnavailable { return .unavailable }
                 wasUnavailable = true
             case .empty:
                 continue
@@ -991,12 +1016,22 @@ enum LyricsSource {
         }
         // A version minutes away in length is likely another recording.
         let close = ranked.filter { duration <= 0 || abs(($0.duration ?? duration) - duration) < 20 }
-        let candidates = close.isEmpty ? ranked : close
-        if let synced = candidates.first(where: { $0.syncedLyrics?.isEmpty == false }),
+        if let synced = close.first(where: { $0.syncedLyrics?.isEmpty == false }),
            let state = state(from: synced) {
             return state
         }
-        return candidates.lazy.compactMap(state(from:)).first
+        if let state = close.lazy.compactMap(state(from:)).first { return state }
+        // Only another recording is known: its words still fit, its times
+        // don't, so they move along with the song's length instead.
+        return ranked.lazy.compactMap(state(from:)).compactMap { state in
+            switch state {
+            case .synced(let lines):
+                let words = lines.map(\.text).filter { $0 != "♪" }
+                return words.isEmpty ? nil : .plain(words)
+            case .plain: return state
+            default: return nil
+            }
+        }.first
     }
 
     private static func state(from record: Record) -> LyricsState? {
@@ -1061,7 +1096,7 @@ enum LyricsSource {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2"
         request.setValue("islo/\(version) (https://github.com/OzdmrYsn/islo)", forHTTPHeaderField: "User-Agent")
 
-        let waits: [TimeInterval] = [0.6, 1.5, 3]
+        let waits: [TimeInterval] = [1.5]
         for attempt in 0...waits.count {
             do {
                 let (data, response) = try await URLSession.shared.data(for: request)
@@ -1159,6 +1194,7 @@ struct WeatherSnapshot: Equatable {
     var hourly: [HourlyForecast] = []
     /// Rain starting within the hour, when it isn't raining yet.
     var rain: RainOutlook?
+    var fetchedAt = Date()
 
     /// The hourly forecast from the current hour on, even when the last
     /// fetch is a few hours old (after sleep, offline).
@@ -1187,6 +1223,7 @@ struct RainOutlook: Equatable {
     let chance: Int?
     /// Rain (mm) in each quarter-hour of the next two hours.
     let slots: [Double]
+    var isSnow = false
 }
 
 /// Current weather from Open-Meteo (free, no account). The place is the
@@ -1205,15 +1242,27 @@ final class WeatherManager: ObservableObject {
     private var isEnabled = false
     private var chosenLocation: WeatherLocation?
     private var automaticLocation: WeatherLocation?
+    /// The time zone `automaticLocation` was found for.
+    private var automaticZone = ""
     private var timer: Timer?
+    private var zoneObserver: NSObjectProtocol?
+    private var network: NWPathMonitor?
+    /// A forecast older than this says nothing about now.
+    private static let expiry: TimeInterval = 3 * 3_600
     private var failedAttempts = 0
     private var wakeObserver: NSObjectProtocol?
     private var task: Task<Void, Never>?
 
     private init() {}
 
+    /// Language & Region has its own temperature choice, apart from the
+    /// region's; it's only written once the user picks one.
     var usesFahrenheit: Bool {
-        Locale.current.measurementSystem == .us
+        switch UserDefaults.standard.string(forKey: "AppleTemperatureUnit") {
+        case "Fahrenheit": true
+        case "Celsius": false
+        default: Locale.current.measurementSystem == .us
+        }
     }
 
     func configure(enabled: Bool, location: WeatherLocation?) {
@@ -1234,11 +1283,27 @@ final class WeatherManager: ObservableObject {
                         WeatherManager.shared.refresh()
                     }
                 }
+                zoneObserver = NotificationCenter.default.addObserver(
+                    forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main
+                ) { _ in
+                    Task { @MainActor in WeatherManager.shared.refresh() }
+                }
+                let network = NWPathMonitor()
+                network.pathUpdateHandler = { path in
+                    guard path.status == .satisfied else { return }
+                    Task { @MainActor in WeatherManager.shared.networkCameBack() }
+                }
+                network.start(queue: .main)
+                self.network = network
             } else {
                 timer?.invalidate()
                 timer = nil
                 if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
                 wakeObserver = nil
+                if let zoneObserver { NotificationCenter.default.removeObserver(zoneObserver) }
+                zoneObserver = nil
+                network?.cancel()
+                network = nil
                 task?.cancel()
                 snapshot = nil
                 return
@@ -1249,20 +1314,39 @@ final class WeatherManager: ObservableObject {
         }
     }
 
+    /// Launched or woken without a connection: the forecast comes as soon
+    /// as there is one.
+    private func networkCameBack() {
+        guard isEnabled, snapshot.map({ Date().timeIntervalSince($0.fetchedAt) > 15 * 60 }) ?? true else { return }
+        failedAttempts = 0
+        refresh()
+    }
+
     func refresh() {
         guard isEnabled else { return }
         task?.cancel()
         let chosen = chosenLocation
         let fahrenheit = usesFahrenheit
+        NSTimeZone.resetSystemTimeZone()
+        let zone = TimeZone.current.identifier
+        if zone != automaticZone { automaticLocation = nil }
         task = Task { [weak self] in
             guard let self else { return }
             var location = chosen ?? self.automaticLocation
             if location == nil {
                 location = await Self.timeZoneLocation()
+                guard !Task.isCancelled else { return }
                 self.automaticLocation = location
+                self.automaticZone = zone
             }
-            guard let location, !Task.isCancelled else { return }
-            guard let snapshot = await Self.forecast(for: location, fahrenheit: fahrenheit) else {
+            var fetched: WeatherSnapshot?
+            if let location { fetched = await Self.forecast(for: location, fahrenheit: fahrenheit) }
+            guard let snapshot = fetched else {
+                // Yesterday's sky is worse than none.
+                if !Task.isCancelled, let old = self.snapshot,
+                   Date().timeIntervalSince(old.fetchedAt) > Self.expiry {
+                    self.snapshot = nil
+                }
                 // Offline or a busy server: try again soon, not in 15 minutes.
                 guard !Task.isCancelled, self.failedAttempts < 4 else { return }
                 self.failedAttempts += 1
@@ -1290,12 +1374,13 @@ final class WeatherManager: ObservableObject {
     }
 
     #if DEBUG
-    /// Debug builds: rain in 20 minutes.
-    func debugRain() {
+    /// Debug builds: rain (or snow) in 20 minutes.
+    func debugRain(isSnow: Bool = false) {
         rainAlert = RainOutlook(
             start: Date().addingTimeInterval(20 * 60),
             chance: 80,
-            slots: [0, 0, 0.3, 0.9, 1.4, 1.1, 0.6, 0.2]
+            slots: [0, 0, 0.3, 0.9, 1.4, 1.1, 0.6, 0.2],
+            isSnow: isSnow
         )
         rainAlertRevision &+= 1
     }
@@ -1392,8 +1477,9 @@ final class WeatherManager: ObservableObject {
         let quarterBlock = root["minutely_15"] as? [String: Any]
         let quarterTimes = numbers(quarterBlock, "time").compactMap { $0 }.map { Date(timeIntervalSince1970: $0) }
         let quarterRain = numbers(quarterBlock, "precipitation").map { $0 ?? 0 }
+        let wetCodes = Self.rainCodes.union(Self.snowCodes)
         let rainingNow = ((current["precipitation"] as? NSNumber)?.doubleValue ?? 0) >= 0.1
-            || Self.rainCodes.contains(code)
+            || wetCodes.contains(code)
         var rain: RainOutlook?
         if !rainingNow {
             var start: Date?
@@ -1402,13 +1488,20 @@ final class WeatherManager: ObservableObject {
             }) {
                 start = max(quarterTimes[index].addingTimeInterval(-15 * 60), now)
             } else if let hour = hourly.first(where: {
-                $0.date > now && $0.precipitationChance >= 60 && Self.rainCodes.contains($0.code)
+                $0.date > now && $0.precipitationChance >= 60 && wetCodes.contains($0.code)
             }) {
                 start = max(hour.date.addingTimeInterval(-45 * 60), now)
             }
             if let start, start.timeIntervalSince(now) <= 75 * 60 {
-                let chance = hourly.last(where: { $0.date <= start.addingTimeInterval(3_600) })?.precipitationChance
-                rain = RainOutlook(start: start, chance: chance, slots: Array(quarterRain.prefix(8)))
+                let thatHour = hourly.last(where: { $0.date <= start.addingTimeInterval(3_600) })
+                // The amounts are melted snow, too; the sky says which it is.
+                let nextWet = hourly.first { $0.date > start.addingTimeInterval(-3_600) && wetCodes.contains($0.code) }
+                rain = RainOutlook(
+                    start: start,
+                    chance: thatHour?.precipitationChance,
+                    slots: Array(quarterRain.prefix(8)),
+                    isSnow: nextWet.map { Self.snowCodes.contains($0.code) } ?? false
+                )
             }
         }
 
@@ -1425,7 +1518,9 @@ final class WeatherManager: ObservableObject {
     }
 
     /// WMO codes for drizzle, rain, showers and thunderstorms.
-    static let rainCodes: Set<Int> = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]
+    nonisolated static let rainCodes: Set<Int> = [51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82, 95, 96, 99]
+    /// Snowfall, snow grains and snow showers.
+    nonisolated static let snowCodes: Set<Int> = [71, 73, 75, 77, 85, 86]
 
     /// SF Symbol for a WMO weather code.
     static func symbolName(code: Int, isDay: Bool) -> String {
@@ -1618,8 +1713,9 @@ struct ScreenshotCapture: Equatable {
     var name: String { url.lastPathComponent }
 }
 
-/// Watches a folder and reports names that appear in it (new files and
-/// files renamed into it, like a finished download dropping .crdownload).
+/// Watches a folder and reports files that arrive in it: new ones, and
+/// partial downloads that get their final name. Files the user renames, puts
+/// back or copies in aren't news.
 /// Opening a folder macOS guards (Desktop, Downloads) waits until the user
 /// answers macOS's permission prompt, so all file access runs on a
 /// background queue; `onNew` is called there too.
@@ -1645,7 +1741,10 @@ final class FolderWatcher {
         let onNew: ([URL]) -> Void
         let queue = DispatchQueue(label: "islo.folder-watcher", qos: .utility)
         private var source: DispatchSourceFileSystemObject?
-        private var known: Set<String> = []
+        /// Which file each name stands for now.
+        private var known: [String: FileID] = [:]
+        /// Every file seen so far, with the last name it had.
+        private var seen: [FileID: String] = [:]
         /// The folder couldn't be listed yet (macOS hadn't allowed access);
         /// its first readable listing is what was already there, not new.
         private var needsBaseline = false
@@ -1660,8 +1759,8 @@ final class FolderWatcher {
             guard !isStopped else { return }
             let descriptor = open(url.path, O_EVTONLY)
             guard descriptor >= 0 else { return }
-            if let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) {
-                known = Set(names)
+            if let listing = list() {
+                remember(listing)
             } else {
                 needsBaseline = true
             }
@@ -1679,19 +1778,70 @@ final class FolderWatcher {
         }
 
         private func scan() {
-            guard !isStopped,
-                  let listing = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return }
-            let names = Set(listing)
+            guard !isStopped, let listing = list() else { return }
             if needsBaseline {
                 needsBaseline = false
-                known = names
+                remember(listing)
                 return
             }
-            let added = names.subtracting(known).filter { !$0.hasPrefix(".") }
-            known = names
+            let added = listing.filter { name, file in
+                guard !name.hasPrefix("."), known[name] != file.id else { return false }
+                if let previous = seen[file.id] {
+                    // Only a download getting its real name counts; anything
+                    // else the user renamed or put back.
+                    return FolderWatcher.isPartial(previous)
+                }
+                // Firefox keeps an empty file under the final name and swaps
+                // the real one in, which the case above covers; an editor
+                // saving over a file is no arrival.
+                return known[name] == nil && file.isRecent
+            }
+            remember(listing)
             guard !added.isEmpty else { return }
-            onNew(added.sorted().map { url.appendingPathComponent($0) })
+            onNew(added.keys.sorted().map { url.appendingPathComponent($0) })
         }
+
+        private func remember(_ listing: [String: File]) {
+            known = listing.mapValues(\.id)
+            for (name, file) in listing { seen[file.id] = name }
+        }
+
+        private func list() -> [String: File]? {
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: url.path) else { return nil }
+            var files: [String: File] = [:]
+            for name in names {
+                if let file = File(path: url.path + "/" + name) { files[name] = file }
+            }
+            return files
+        }
+    }
+
+    /// A file whatever its name: renaming and moving keep both numbers.
+    private struct FileID: Hashable {
+        let inode: UInt64
+        let born: Int
+    }
+
+    private struct File {
+        let id: FileID
+        /// Made or written in the last ten minutes. A file moved or copied
+        /// in keeps its old dates; a recording's last write is its end.
+        let isRecent: Bool
+
+        init?(path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            id = FileID(inode: info.st_ino, born: info.st_birthtimespec.tv_sec)
+            isRecent = max(info.st_birthtimespec.tv_sec, info.st_mtimespec.tv_sec) > Int(Date().timeIntervalSince1970) - 600
+        }
+    }
+
+    /// Names browsers give a download until it's complete. Hidden ones
+    /// (".com.google.Chrome.x1", ".Screenshot…") are partial too.
+    static let partialExtensions: Set<String> = ["download", "crdownload", "opdownload", "part", "partial", "fdmdownload"]
+
+    static func isPartial(_ name: String) -> Bool {
+        name.hasPrefix(".") || partialExtensions.contains((name as NSString).pathExtension.lowercased())
     }
 
     static func hasAttribute(_ name: String, at url: URL) -> Bool {
@@ -1933,8 +2083,9 @@ final class DownloadMonitor: ObservableObject {
     /// quarantine tag) are skipped.
     private func filesAppeared(_ urls: [URL]) {
         let candidates = urls.filter { url in
-            !Self.partialExtensions.contains(url.pathExtension.lowercased())
+            !FolderWatcher.isPartial(url.lastPathComponent)
                 && FolderWatcher.hasAttribute("com.apple.quarantine", at: url)
+                && (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize != 0
         }
         guard !candidates.isEmpty else { return }
         // Give a publishing browser's own "finished" a moment to arrive.
@@ -1949,15 +2100,13 @@ final class DownloadMonitor: ObservableObject {
         }
     }
 
-    private static let partialExtensions = ["download", "crdownload", "part", "partial"]
-
     nonisolated static func finalName(for url: URL) -> String {
         finalURL(for: url, checkingDisk: false).lastPathComponent
     }
 
     nonisolated static func finalURL(for url: URL, checkingDisk: Bool = true) -> URL {
         var candidate = url
-        while partialExtensions.contains(candidate.pathExtension.lowercased()) {
+        while FolderWatcher.partialExtensions.contains(candidate.pathExtension.lowercased()) {
             candidate = candidate.deletingPathExtension()
         }
         if checkingDisk, candidate != url,

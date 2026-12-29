@@ -37,7 +37,8 @@ xcodebuild \
 
 release_app="$derived_data/Build/Products/Release/islo.app"
 # Stable signature so macOS keeps permissions (Accessibility etc.) across updates.
-"$project_root/scripts/sign-app.sh" "$release_app"
+# Without that identity the release stops here instead of going out ad hoc.
+ISLO_RELEASE=1 "$project_root/scripts/sign-app.sh" "$release_app"
 
 if [[ -e "$archive_path" ]]; then
     backup_path="$project_root/dist/$archive_name.previous"

@@ -72,8 +72,11 @@ final class SettingsWindowController: NSWindowController {
 }
 
 @MainActor
-final class OnboardingWindowController: NSWindowController {
+final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
+    private let settings: AppSettings
+
     init(settings: AppSettings, onComplete: @escaping () -> Void) {
+        self.settings = settings
         let rootView = OnboardingView(
             settings: settings,
             onComplete: onComplete
@@ -105,6 +108,14 @@ final class OnboardingWindowController: NSWindowController {
         )
 
         super.init(window: window)
+        window.delegate = self
+    }
+
+    /// Closed with the red button: the user has seen enough of the guide.
+    /// Left open-ended, it would come back at every launch and the folder
+    /// features would keep waiting for it.
+    func windowWillClose(_ notification: Notification) {
+        if !settings.onboardingCompleted { settings.completeOnboarding() }
     }
 
     @available(*, unavailable)

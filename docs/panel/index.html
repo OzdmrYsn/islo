@@ -172,7 +172,9 @@ async function load() {
     const history = record.days.sort((a, b) => a.date < b.date ? -1 : 1);
     // The counter restarts whenever a new list is published; base holds what it had reached.
     const feed = releases.find(r => r.tag_name === "usage")?.assets.find(a => a.name === "appcast.xml");
-    const live = record.base + (feed?.download_count ?? 0);
+    // (If a swap was cut short, part of this file's count is in base already.)
+    const counted = feed && record.counted?.id === feed.id ? record.counted.count : 0;
+    const live = record.base + Math.max((feed?.download_count ?? 0) - counted, 0);
 
     const now = today(), days = daily(history, live), last = days.at(-1);
     const full = days.filter(d => d.date !== now), week = full.slice(-7);
