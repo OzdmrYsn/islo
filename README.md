@@ -102,7 +102,7 @@ You do this once. macOS asks because islo. isn't notarized by Apple yet. After t
 
 **Your day**
 - Upcoming calendar events, an alert 5 minutes before meetings, and Join for Zoom, Meet and Teams
-- Weather with an hourly forecast and a rain alert (Open-Meteo, no location permission)
+- Weather for the week, each day opening into its hours, and a rain alert (Open-Meteo, no location permission)
 - Timer and Pomodoro, which can run your shortcuts when a focus session starts or ends
 
 **AI agents**
@@ -120,7 +120,7 @@ You do this once. macOS asks because islo. isn't notarized by Apple yet. After t
 - Screenshot preview: drag, copy, add to the shelf, show or delete
 - Download progress for Safari, Chrome, Firefox and AirDrop
 - Buttons for your macOS shortcuts
-- Keep Awake, so your Mac doesn't go to sleep
+- Keep Awake, so your Mac doesn't go to sleep; press it twice and it stays awake with the lid closed too
 
 **Your Mac**
 - Volume and brightness in the notch instead of the macOS indicator
