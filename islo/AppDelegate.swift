@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clipboardHistoryManager.stopMonitoring()
         fileShelfManager.stopDragMonitoring()
         notificationMonitor.setEnabled(false)
-        keepAwakeManager.setActive(false)
+        keepAwakeManager.turnOff()
         // A focus session cut short by quitting or an update still runs its
         // end shortcut, so Do Not Disturb doesn't stay on.
         // (Paused counts too; the countdown isn't kept across launches.)
@@ -736,7 +736,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case let command where command.hasPrefix("open-whatsapp:"):
             notificationMonitor.debugOpenWhatsApp(title: String(command.dropFirst("open-whatsapp:".count)))
         case "keep-awake":
-            keepAwakeManager.toggle()
+            keepAwakeManager.advance()
         case let command where command.hasPrefix("shelf-add:"):
             fileShelfManager.add(URL(fileURLWithPath: String(command.dropFirst("shelf-add:".count))))
         case let command where command.hasPrefix("agent-home:"):

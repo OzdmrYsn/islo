@@ -3167,44 +3167,242 @@ final class FocusTimerManager: ObservableObject {
     }
 }
 
+/// The kernel's switch for "closing the lid puts the Mac to sleep". Power
+/// assertions never cover the lid; this is what macOS itself flips when a
+/// Mac runs closed on an external display, and it asks for no privileges.
+/// It outlives the process that set it, so whoever turns it on has to turn
+/// it back: see `LidGuard`.
+enum LidSleep {
+    private static func property(_ key: String) -> Bool? {
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return nil }
+        defer { IOObjectRelease(root) }
+        return IORegistryEntryCreateCFProperty(root, key as CFString, kCFAllocatorDefault, 0)?
+            .takeRetainedValue() as? Bool
+    }
+
+    /// Desktop Macs have no lid.
+    static let hasLid = property(kAppleClamshellStateKey) != nil
+    static var isLidClosed: Bool { property(kAppleClamshellStateKey) ?? false }
+
+    @discardableResult
+    static func setPrevented(_ isPrevented: Bool) -> Bool {
+        let connection = IOPMFindPowerManagement(mach_port_t(MACH_PORT_NULL))
+        guard connection != 0 else { return false }
+        defer { IOServiceClose(connection) }
+        var value: UInt64 = isPrevented ? 1 : 0
+        return IOConnectCallScalarMethod(
+            connection, UInt32(kPMSetClamshellSleepState), &value, 1, nil, nil
+        ) == kIOReturnSuccess
+    }
+}
+
+/// Gives the lid back when islo. ends, however it ends. The app's own binary
+/// runs once more as a small helper that only waits for the app's end of a
+/// pipe to close: a crash or a force quit closes it too. Without it, a Mac
+/// left closed in a bag would stay awake until the next restart.
+enum LidGuard {
+    private static let argument = "--lid-guard"
+    private static var helper: Process?
+    private static var pipe: Pipe?
+
+    /// The helper's whole life; called before any of the app starts.
+    static func runIfRequested() {
+        guard CommandLine.arguments.contains(argument) else { return }
+        while let data = try? FileHandle.standardInput.read(upToCount: 64), !data.isEmpty {}
+        LidSleep.setPrevented(false)
+        exit(0)
+    }
+
+    /// Stays for as long as the app runs: one that left with Keep Awake
+    /// could undo a new one started right after.
+    @MainActor
+    static func start() -> Bool {
+        if helper?.isRunning == true { return true }
+        guard let binary = Bundle.main.executableURL else { return false }
+        let process = Process(), pipe = Pipe()
+        process.executableURL = binary
+        process.arguments = [argument]
+        process.standardInput = pipe
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return false }
+        helper = process
+        self.pipe = pipe
+        return true
+    }
+}
+
 @MainActor
 final class KeepAwakeManager: ObservableObject {
-    @Published private(set) var isActive = false
-    private var assertions: [IOPMAssertionID] = []
+    enum Mode {
+        case off
+        /// The Mac and its display stay on; closing the lid still sleeps it.
+        case awake
+        /// The Mac stays on with the lid closed too.
+        case always
+    }
+
+    @Published private(set) var mode = Mode.off
+    var isActive: Bool { mode != .off }
+    private var assertions: [String: IOPMAssertionID] = [:]
+    private var userActivity = IOPMAssertionID(0)
+
+    /// True while closing the lid is kept from sleeping the Mac.
+    private var holdsLid = false
+    /// Saved, so a launch after a crash can tell the lid was left held.
+    private static let holdsLidKey = "keepAwake.holdsLid"
+    /// On battery the lid is given back at this level.
+    private static let lowestLevel = 10
+
+    private var subscriptions: Set<AnyCancellable> = []
+    private var timer: Timer?
+    private var lidPort: IONotificationPortRef?
+    private var lidNotification = io_object_t(0)
+
+    init() {
+        if UserDefaults.standard.bool(forKey: Self.holdsLidKey) {
+            LidSleep.setPrevented(false)
+            UserDefaults.standard.removeObject(forKey: Self.holdsLidKey)
+        }
+    }
+
+    /// The button's next step: awake, awake with the lid closed too, off.
+    /// A desktop Mac has no lid and goes straight back to off.
+    func advance() {
+        switch mode {
+        case .off: setMode(.awake)
+        case .awake: setMode(canHoldLid ? .always : .off)
+        case .always: setMode(.off)
+        }
+    }
+
+    func turnOff() { setMode(.off) }
 
     /// Idle sleep of the Mac and of the display, plus the network: holding
     /// only the first two kept the Mac on, yet macOS could still let the
     /// Wi-Fi go once the display was off (the lock screen, a hot corner,
-    /// Sleep Display). Closing the lid still sleeps the Mac; nothing an app
-    /// holds without an administrator's help changes that.
-    private static let assertionTypes = [
-        kIOPMAssertPreventUserIdleSystemSleep,
-        kIOPMAssertPreventUserIdleDisplaySleep,
-        kIOPMAssertNetworkClientActive
-    ]
-
-    func toggle() {
-        setActive(!isActive)
+    /// Sleep Display). The lid is apart from all three.
+    private func setMode(_ new: Mode) {
+        guard new != mode else { return }
+        mode = new
+        if new == .off {
+            assertions.values.forEach { IOPMAssertionRelease($0) }
+            assertions.removeAll()
+        } else {
+            hold(kIOPMAssertPreventUserIdleSystemSleep)
+            hold(kIOPMAssertPreventUserIdleDisplaySleep)
+            hold(kIOPMAssertNetworkClientActive)
+        }
+        if new == .always { startWatchingLid() } else { stopWatchingLid() }
     }
 
-    func setActive(_ active: Bool) {
-        guard active != isActive else { return }
-        if active {
-            for type in Self.assertionTypes {
-                var id = IOPMAssertionID(0)
-                let result = IOPMAssertionCreateWithName(
-                    type as CFString,
-                    IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                    "islo. Keep Awake" as CFString,
-                    &id
-                )
-                if result == kIOReturnSuccess { assertions.append(id) }
-            }
-        } else {
-            assertions.forEach { IOPMAssertionRelease($0) }
-            assertions.removeAll()
+    private func hold(_ type: String) {
+        guard assertions[type] == nil else { return }
+        var id = IOPMAssertionID(0)
+        let result = IOPMAssertionCreateWithName(
+            type as CFString,
+            IOPMAssertionLevel(kIOPMAssertionLevelOn),
+            "islo. Keep Awake" as CFString,
+            &id
+        )
+        if result == kIOReturnSuccess { assertions[type] = id }
+    }
+
+    private func release(_ type: String) {
+        guard let id = assertions.removeValue(forKey: type) else { return }
+        IOPMAssertionRelease(id)
+    }
+
+    // MARK: The lid
+
+    private func startWatchingLid() {
+        // Published values arrive before they are stored: look a turn later.
+        let refresh: () -> Void = { [weak self] in
+            DispatchQueue.main.async { self?.refreshLid() }
         }
-        isActive = active
+        PowerMonitor.shared.$status.sink { _ in refresh() }.store(in: &subscriptions)
+        // macOS takes the lid back when an external display goes away and
+        // after a wake.
+        NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)
+            .sink { _ in refresh() }.store(in: &subscriptions)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.publisher(for: NSWorkspace.didWakeNotification)
+            .merge(with: workspace.publisher(for: NSWorkspace.screensDidWakeNotification))
+            .sink { _ in refresh() }.store(in: &subscriptions)
+        let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in refresh() }
+        timer.tolerance = 10
+        self.timer = timer
+        watchLidMoves()
+        refreshLid()
+    }
+
+    private func stopWatchingLid() {
+        subscriptions.removeAll()
+        timer?.invalidate()
+        timer = nil
+        if lidNotification != 0 { IOObjectRelease(lidNotification) }
+        lidNotification = 0
+        if let lidPort { IONotificationPortDestroy(lidPort) }
+        lidPort = nil
+        refreshLid()
+    }
+
+    private func refreshLid() {
+        if mode == .always, canHoldLid {
+            // Again each time: macOS may have taken it back since.
+            guard LidSleep.setPrevented(true) else { return }
+            if !holdsLid { UserDefaults.standard.set(true, forKey: Self.holdsLidKey) }
+            holdsLid = true
+        } else if holdsLid {
+            holdsLid = false
+            LidSleep.setPrevented(false)
+            UserDefaults.standard.removeObject(forKey: Self.holdsLidKey)
+        }
+    }
+
+    private var canHoldLid: Bool {
+        guard LidSleep.hasLid else { return false }
+        if let battery = PowerMonitor.readBattery(), !battery.isPluggedIn, battery.level <= Self.lowestLevel {
+            return false
+        }
+        return LidGuard.start()
+    }
+
+    private func watchLidMoves() {
+        guard lidPort == nil, let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        IONotificationPortSetDispatchQueue(port, .main)
+        lidPort = port
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return }
+        defer { IOObjectRelease(root) }
+        IOServiceAddInterestNotification(port, root, kIOGeneralInterest, { context, _, message, _ in
+            // kIOPMMessageClamshellStateChange, a macro Swift can't see.
+            guard message == 0xE003_4100, let context else { return }
+            let manager = Unmanaged<KeepAwakeManager>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { manager.lidMoved() }
+        }, Unmanaged.passUnretained(self).toOpaque(), &lidNotification)
+    }
+
+    /// Nobody looks at a closed Mac's own display: it goes dark, and comes
+    /// back with the lid.
+    private func lidMoved() {
+        guard mode == .always else { return }
+        if LidSleep.isLidClosed {
+            let hasExternalDisplay = NSScreen.screens.contains { screen in
+                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+                return number.map { CGDisplayIsBuiltin($0) == 0 } ?? false
+            }
+            guard holdsLid, !hasExternalDisplay, assertions[kIOPMAssertPreventUserIdleDisplaySleep] != nil else { return }
+            release(kIOPMAssertPreventUserIdleDisplaySleep)
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+            task.arguments = ["displaysleepnow"]
+            try? task.run()
+        } else if assertions[kIOPMAssertPreventUserIdleDisplaySleep] == nil {
+            hold(kIOPMAssertPreventUserIdleDisplaySleep)
+            IOPMAssertionDeclareUserActivity("islo. Keep Awake" as CFString, kIOPMUserActiveLocal, &userActivity)
+        }
     }
 }
 
@@ -3462,9 +3660,7 @@ final class FileShelfManager: ObservableObject {
         let made = ShelfItemDetails(
             isImage: type?.conforms(to: .image) ?? false,
             kind: ShelfItemDetails.kind(for: type, isDirectory: values?.isDirectory ?? false),
-            size: values?.fileSize.map {
-                ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file)
-            }
+            byteCount: values?.fileSize.map(Int64.init)
         )
         detailsCache[url] = made
         return made
@@ -3569,7 +3765,7 @@ final class FileShelfManager: ObservableObject {
 struct ShelfItemDetails {
     let isImage: Bool
     let kind: String
-    let size: String?
+    let byteCount: Int64?
 
     static func kind(for type: UTType?, isDirectory: Bool) -> String {
         if isDirectory { return "folder" }

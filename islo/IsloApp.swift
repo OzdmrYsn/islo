@@ -6,6 +6,7 @@ import SwiftUI
 enum IsloMain {
     static func main() {
         AgentHookCLI.runIfRequested()
+        LidGuard.runIfRequested()
         // One islo. at a time: a second copy would stack a second notch on
         // the first and take every volume key twice.
         let identifier = Bundle.main.bundleIdentifier ?? "com.ozdmrysn.islo"

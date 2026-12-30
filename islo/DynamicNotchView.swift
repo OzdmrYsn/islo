@@ -157,6 +157,12 @@ struct DynamicNotchView: View {
     @State private var ownWindowClickMonitor: Any?
     @AppStorage("dashboard.lyrics.visible") private var showsLyrics = false
     @State private var showsOutputPicker = false
+    /// No song: Home shrinks the music card and gives the room to the day.
+    /// Follows the player with a short delay, so a gap between two songs
+    /// doesn't rearrange the page.
+    @State private var isMediaQuiet = true
+    /// The top-row button under the pointer; its name shows below it.
+    @State private var hoveredNavigationItem: String?
 
     private let layout: NotchLayout
     private let onPreferredSizeChange: (CGSize, Bool) -> Void
@@ -195,7 +201,9 @@ struct DynamicNotchView: View {
     @State private var displayedEchoRevision = 0
     /// While the pointer is on a HUD with buttons it stays up.
     @State private var isEchoHovered = false
-    @State private var showsHourlyWeather = false
+    @State private var showsForecast = false
+    /// The day whose hours are open in the forecast; nil shows the days.
+    @State private var openForecastDay: Date?
     /// The tab whose filter row shows the auto-clear choices.
     @State private var autoClearPicker: DashboardSection?
     @State private var echoActionDone: String?
@@ -350,6 +358,17 @@ struct DynamicNotchView: View {
             surfaceSize = preferredSize
             isIdleSurfaceConcealed = true
             onPreferredSizeChange(preferredSize, false)
+        }
+        .task(id: mediaManager.hasActiveTrack) {
+            let isQuiet = !mediaManager.hasActiveTrack
+            guard isQuiet != isMediaQuiet else { return }
+            if isQuiet, presentation == .expanded {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+            }
+            withAnimation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88)) {
+                isMediaQuiet = isQuiet
+            }
         }
         .onDisappear {
             hoverTask?.cancel()
@@ -583,7 +602,7 @@ struct DynamicNotchView: View {
             resizeSurface(to: preferredSize, animation: presentationAnimation)
         }
         .onChange(of: settings.dashboardKeepAwakeEnabled) { enabled in
-            if !enabled { keepAwakeManager.setActive(false) }
+            if !enabled { keepAwakeManager.turnOff() }
         }
         .onReceive(
             NotificationCenter.default.publisher(for: .isloToggle)
@@ -1089,30 +1108,155 @@ struct DynamicNotchView: View {
 
     private var dashboardHomeSection: some View {
         HStack(spacing: 14) {
-            dashboardCard { dashboardMediaPane }
-                .background(mediaArtworkGlow)
+            dashboardCard {
+                if isMediaQuiet {
+                    quietMediaPane.transition(.opacity)
+                } else {
+                    dashboardMediaPane.transition(.opacity)
+                }
+            }
+            .background(mediaArtworkGlow)
+            .frame(width: isMediaQuiet ? 172 : nil)
 
             dashboardCard { dashboardSidePane }
-                .frame(width: 238)
+                .frame(width: isMediaQuiet ? nil : 238)
         }
+    }
+
+    /// Nothing playing: the players to open, and the sound controls, which
+    /// are useful without a song too.
+    private var quietMediaPane: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if showsOutputPicker {
+                quietOutputPicker
+            } else {
+                Text(localized("Çalan bir şey yok", "Nothing playing"))
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(primaryColor.opacity(0.72))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                Spacer(minLength: 6)
+
+                VStack(spacing: 6) {
+                    ForEach([MediaSource.spotify, .appleMusic], id: \.self) { player in
+                        openPlayerButton(player)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                HStack(spacing: 8) {
+                    outputButton
+                    volumeSection
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func openPlayerButton(_ player: MediaSource) -> some View {
+        if let bundleIdentifier = player.bundleIdentifier,
+           let icon = ViewCache.appIcon(bundleIdentifier: bundleIdentifier) {
+            let name = player == .spotify ? "Spotify" : "Music"
+            let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+            Button {
+                openApplication(bundleIdentifier: bundleIdentifier)
+            } label: {
+                HStack(spacing: 8) {
+                    Image(nsImage: icon)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 22, height: 22)
+                    Text(name)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(primaryColor.opacity(0.88))
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 8)
+                .frame(height: 34)
+                .background(shape.fill(primaryColor.opacity(0.075)))
+                .contentShape(shape)
+            }
+            .buttonStyle(.plain)
+            .help(player == .spotify ? localized("Spotify'ı aç", "Open Spotify") : localized("Music'i aç", "Open Music"))
+            .accessibilityLabel(Text(player == .spotify ? localized("Spotify'ı aç", "Open Spotify") : localized("Music'i aç", "Open Music")))
+        }
+    }
+
+    /// The outputs as a list: the small card has no room for a row of chips.
+    private var quietOutputPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 0) {
+                sectionLabel(localized("Ses çıkışı", "Sound output"))
+                Spacer(minLength: 0)
+                roundIconButton("xmark", label: localized("Kapat", "Close"), size: 22) {
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showsOutputPicker = false }
+                }
+            }
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(spacing: 4) {
+                    ForEach(audioDevices.outputs) { device in
+                        let isCurrent = device.id == audioDevices.currentOutputID
+                        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        Button {
+                            audioDevices.select(device)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { showsOutputPicker = false }
+                            }
+                        } label: {
+                            HStack(spacing: 7) {
+                                Image(systemName: device.symbolName)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .frame(width: 14)
+                                Text(device.name)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 0)
+                            }
+                            .foregroundStyle(isCurrent ? accent : primaryColor.opacity(0.82))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .frame(minHeight: 30)
+                            .background(shape.fill(isCurrent ? accent.opacity(0.16) : primaryColor.opacity(0.07)))
+                            .contentShape(shape)
+                        }
+                        .buttonStyle(.plain)
+                        .help(device.name)
+                        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .transition(.opacity)
     }
 
     /// One thin line for the date, then what is going on right now, then
     /// the things worth one click. No placeholders: a quiet day shows the
-    /// forecast instead of empty cards.
+    /// forecast instead of empty cards. Without a song it is wide: agenda
+    /// and forecast side by side, bigger text and named buttons.
     private var dashboardSidePane: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(formatted(context.date, template: "EEE").uppercased(with: interfaceLocale))
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(Color.red.opacity(0.85))
-                    Text(dashboardDate(context.date))
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(primaryColor)
+                HStack(alignment: .firstTextBaseline, spacing: isMediaQuiet ? 7 : 5) {
+                    if isMediaQuiet {
+                        Text(formatted(context.date, template: "dMMMMEEEE"))
+                            .font(.system(size: 13.5, weight: .bold))
+                            .foregroundStyle(primaryColor)
+                    } else {
+                        Text(formatted(context.date, template: "EEE").uppercased(with: interfaceLocale))
+                            .font(.system(size: 9, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(Color.red.opacity(0.85))
+                        Text(dashboardDate(context.date))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(primaryColor)
+                    }
                     Text(dashboardTime(context.date))
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                        .font(.system(size: isMediaQuiet ? 13 : 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(primaryColor.opacity(0.5))
                     Spacer(minLength: 4)
                     weatherChip
@@ -1195,14 +1339,51 @@ struct DynamicNotchView: View {
         items.allSatisfy { if case .weather = $0 { true } else { false } }
     }
 
+    /// Everything but the forecast row.
+    private func liveNowItems(_ items: [NowItem]) -> [NowItem] {
+        items.filter { if case .weather = $0 { false } else { true } }
+    }
+
+    /// The wide pane shows one or two rows and the hours together; with more
+    /// going on, the rows take the whole width.
+    private func showsAgendaAndForecast(_ items: [NowItem]) -> Bool {
+        guard isMediaQuiet, settings.weatherEnabled,
+              weatherManager.snapshot?.upcomingHours.isEmpty == false else { return false }
+        return (1...2).contains(liveNowItems(items).count)
+    }
+
     @ViewBuilder
     private func dashboardNowPane(now: Date) -> some View {
         let items = nowItems(now: now)
         let weather = settings.weatherEnabled ? weatherManager.snapshot : nil
         let isQuiet = isNowPaneQuiet(items)
+        let fitsBoth = showsAgendaAndForecast(items)
 
-        if let weather, !weather.upcomingHours.isEmpty, showsHourlyWeather || isQuiet {
-            hourlyWeatherStrip(weather)
+        if let weather, !weather.upcomingHours.isEmpty, isQuiet || (showsForecast && !fitsBoth) {
+            forecastPane(weather, isWide: isMediaQuiet)
+        } else if let weather, fitsBoth {
+            HStack(spacing: 10) {
+                VStack(spacing: 6) {
+                    ForEach(liveNowItems(items), id: \.self) { item in
+                        nowRow(item, now: now)
+                    }
+                }
+                forecastPane(weather, isWide: false)
+                    .frame(width: 246)
+            }
+            .transition(.opacity)
+        } else if isMediaQuiet, items.count > 1 {
+            let shown = Array(items.prefix(4))
+            HStack(spacing: 8) {
+                ForEach([0, 1], id: \.self) { column in
+                    VStack(spacing: 6) {
+                        ForEach(Array(shown.enumerated()).filter { $0.offset % 2 == column }.map(\.element), id: \.self) { item in
+                            nowRow(item, now: now)
+                        }
+                    }
+                }
+            }
+            .transition(.opacity)
         } else if items.isEmpty {
             VStack(spacing: 6) {
                 Image(systemName: "sparkles")
@@ -1256,7 +1437,7 @@ struct DynamicNotchView: View {
                 leading: { timerMiniRing }
             )
         case let .event(event):
-            eventCard(event, now: now)
+            eventCard(event, now: now, isRoomy: isMediaQuiet)
         case .download:
             let count = downloadMonitor.active.count
             let percent = percentText(Int((downloadMonitor.overallFraction * 100).rounded()))
@@ -1292,8 +1473,8 @@ struct DynamicNotchView: View {
                         "En yüksek \(Int(weather.high.rounded()))° · En düşük \(Int(weather.low.rounded()))°",
                         "High \(Int(weather.high.rounded()))° · Low \(Int(weather.low.rounded()))°"
                     ),
-                    help: localized("Saatlik tahmin", "Hourly forecast"),
-                    action: { withAnimation(.easeInOut(duration: 0.2)) { showsHourlyWeather = true } },
+                    help: localized("Günlük tahmin", "Daily forecast"),
+                    action: { withAnimation(.easeInOut(duration: 0.2)) { showsForecast = true } },
                     leading: {
                         Image(systemName: WeatherManager.symbolName(code: weather.code, isDay: weather.isDay))
                             .symbolRenderingMode(.multicolor)
@@ -1321,12 +1502,12 @@ struct DynamicNotchView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(monospaced
-                            ? .system(size: 12, weight: .bold).monospacedDigit()
-                            : .system(size: 10, weight: .semibold))
+                            ? .system(size: isMediaQuiet ? 13 : 12, weight: .bold).monospacedDigit()
+                            : .system(size: isMediaQuiet ? 11.5 : 10, weight: .semibold))
                         .foregroundStyle(primaryColor)
                         .lineLimit(1)
                     Text(subtitle)
-                        .font(.system(size: 8))
+                        .font(.system(size: isMediaQuiet ? 9.5 : 8))
                         .foregroundStyle(primaryColor.opacity(0.48))
                         .lineLimit(1)
                 }
@@ -1337,8 +1518,8 @@ struct DynamicNotchView: View {
                     .font(.system(size: 8, weight: .bold))
                     .foregroundStyle(primaryColor.opacity(0.3))
             }
-            .padding(.horizontal, 9)
-            .frame(height: 39)
+            .padding(.horizontal, isMediaQuiet ? 11 : 9)
+            .frame(minHeight: isMediaQuiet ? 32 : 39, maxHeight: isMediaQuiet ? .infinity : 39)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(primaryColor.opacity(0.075))
@@ -1352,10 +1533,11 @@ struct DynamicNotchView: View {
     /// One click each: start or pause the timer, keep the Mac awake, take a
     /// screenshot, put the display to sleep.
     private var dashboardQuickActions: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: isMediaQuiet ? 8 : 6) {
             if settings.dashboardFocusTimerEnabled {
                 quickActionButton(
                     focusTimerManager.isRunning ? "pause.fill" : "timer",
+                    title: focusTimerManager.isRunning ? localized("Duraklat", "Pause") : localized("Zamanlayıcı", "Timer"),
                     label: focusTimerManager.isRunning
                         ? localized("Zamanlayıcıyı duraklat", "Pause the timer")
                         : localized("Zamanlayıcıyı başlat (\(focusTimerManager.formattedTime))", "Start the timer (\(focusTimerManager.formattedTime))"),
@@ -1364,40 +1546,75 @@ struct DynamicNotchView: View {
                 )
             }
             if settings.dashboardKeepAwakeEnabled {
+                let isAlwaysAwake = keepAwakeManager.mode == .always
                 quickActionButton(
-                    "cup.and.saucer.fill",
-                    label: keepAwakeManager.isActive
-                        ? localized("Uyanık Tut açık · kapat", "Keep Awake is on · turn off")
-                        : localized("Mac'i uyanık tut", "Keep the Mac awake"),
+                    isAlwaysAwake ? "infinity" : "cup.and.saucer.fill",
+                    title: isAlwaysAwake
+                        ? localized("Hep uyanık", "Always awake")
+                        : localized("Uyanık Tut", "Keep Awake"),
+                    label: keepAwakeLabel,
                     isOn: keepAwakeManager.isActive,
-                    action: keepAwakeManager.toggle
+                    alwaysShowsTitle: isAlwaysAwake,
+                    action: keepAwakeManager.advance
                 )
             }
             quickActionButton(
                 "camera.viewfinder",
+                title: localized("Ekran görüntüsü", "Screenshot"),
                 label: localized("Ekran görüntüsü al", "Take a screenshot"),
                 action: openScreenshotTool
             )
             quickActionButton(
                 "moon.fill",
+                title: localized("Ekranı uyut", "Sleep display"),
                 label: localized("Ekranı uyut", "Sleep the display"),
                 action: sleepDisplay
             )
         }
     }
 
+    /// What it does now, and what the next press does.
+    private var keepAwakeLabel: String {
+        switch keepAwakeManager.mode {
+        case .off:
+            localized("Mac'i ve ekranı uyanık tut", "Keep the Mac and its screen awake")
+        case .awake where LidSleep.hasLid:
+            localized("Mac uyanık · bir daha bas, kapak kapalıyken de uyanık kalsın", "The Mac is awake · press again to stay awake with the lid closed")
+        case .awake:
+            localized("Uyanık Tut açık · kapat", "Keep Awake is on · turn off")
+        case .always:
+            localized("Kapak kapalıyken de uyanık · kapat", "Awake with the lid closed too · turn off")
+        }
+    }
+
     private func quickActionButton(
         _ symbol: String,
+        title: String,
         label: String,
         isOn: Bool = false,
+        alwaysShowsTitle: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let height: CGFloat = isMediaQuiet && layout.hasCameraHousing ? 34 : 30
+        // Beside a song there is only room for one title: that button takes
+        // the width it needs and the others share the rest.
+        let isWidened = alwaysShowsTitle && !isMediaQuiet
         return Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 11.5, weight: .semibold))
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11.5, weight: .semibold))
+                if isMediaQuiet || isWidened {
+                    Text(title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .fixedSize(horizontal: isWidened, vertical: false)
+                }
+            }
                 .foregroundStyle(isOn ? Color.white : primaryColor.opacity(0.8))
-                .frame(maxWidth: .infinity, minHeight: 30, maxHeight: 30)
+                .padding(.horizontal, isMediaQuiet ? 6 : isWidened ? 9 : 0)
+                .frame(maxWidth: isWidened ? nil : .infinity, minHeight: height, maxHeight: height)
                 .background(shape.fill(isOn ? accent : primaryColor.opacity(0.075)))
                 .contentShape(shape)
         }
@@ -1427,84 +1644,48 @@ struct DynamicNotchView: View {
         try? task.run()
     }
 
-    /// The next hours: time, sky, temperature and the chance of rain.
-    private func hourlyWeatherStrip(_ weather: WeatherSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let rain = weather.rain {
-                Label(rainStartText(rain), systemImage: rain.isSnow ? "snowflake" : "umbrella.fill")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1))
-            } else {
-                // Says what the row of hours adds up to, so six equal
-                // numbers read as a steady evening, not a stuck forecast.
-                Text(hourlyTrendText(weather))
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(primaryColor.opacity(0.5))
-                    .lineLimit(1)
-            }
-            HStack(spacing: 0) {
-                ForEach(Array(weather.upcomingHours.enumerated()), id: \.element.id) { index, hour in
-                    VStack(spacing: 4) {
-                        Text(index == 0 ? localized("Şimdi", "Now") : hourLabel(hour.date))
-                            .font(.system(size: 8.5, weight: .semibold))
-                            .foregroundStyle(primaryColor.opacity(index == 0 ? 0.85 : 0.5))
-                        Image(systemName: WeatherManager.symbolName(code: hour.code, isDay: hour.isDay))
-                            .symbolRenderingMode(.multicolor)
-                            .font(.system(size: 13))
-                            .frame(height: 16)
-                        Text("\(Int(hour.temperature.rounded()))°")
-                            .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(primaryColor)
-                        Text(hour.precipitationChance >= 20 ? percentText(hour.precipitationChance) : " ")
-                            .font(.system(size: 8, weight: .semibold).monospacedDigit())
-                            .foregroundStyle(Color(red: 0.45, green: 0.72, blue: 1))
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(maxHeight: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(primaryColor.opacity(0.075))
-            )
-        }
-        .transition(.opacity)
-    }
-
-    private func hourlyTrendText(_ weather: WeatherSnapshot) -> String {
-        let temperatures = weather.upcomingHours.map(\.temperature)
-        guard let low = temperatures.min(), let high = temperatures.max(), let first = temperatures.first, let last = temperatures.last else { return "" }
-        if high - low < 1.5 {
-            return localized("Önümüzdeki saatlerde \(Int(first.rounded()))° civarında sabit", "Steady around \(Int(first.rounded()))° for the next hours")
-        }
-        if last - first >= 1.5 {
-            return localized("Isınıyor: \(Int(first.rounded()))° → \(Int(last.rounded()))°", "Warming up: \(Int(first.rounded()))° → \(Int(last.rounded()))°")
-        }
-        if first - last >= 1.5 {
-            return localized("Serinliyor: \(Int(first.rounded()))° → \(Int(last.rounded()))°", "Cooling down: \(Int(first.rounded()))° → \(Int(last.rounded()))°")
-        }
-        return localized("\(Int(low.rounded()))° ile \(Int(high.rounded()))° arasında", "Between \(Int(low.rounded()))° and \(Int(high.rounded()))°")
-    }
-
-    private func hourLabel(_ date: Date) -> String {
-        formatted(date, template: uses12HourClock ? "ha" : "HH")
+    /// The days, or the hours of the one that was clicked.
+    private func forecastPane(_ weather: WeatherSnapshot, isWide: Bool) -> some View {
+        WeatherForecastPane(
+            weather: weather,
+            isWide: isWide,
+            selectedDay: $openForecastDay,
+            isTurkish: settings.language == .turkish,
+            uses12HourClock: uses12HourClock,
+            primaryColor: primaryColor,
+            rainText: weather.rain.map(rainStartText)
+        )
     }
 
     /// Icon and temperature; the tooltip has the city and the day's range.
-    /// Clicking it swaps the agenda for the hourly forecast and back; when
+    /// Clicking it swaps the agenda for the forecast and back; when
     /// the forecast is there anyway, it's only a label.
     @ViewBuilder
     private var weatherChip: some View {
         if settings.weatherEnabled, let weather = weatherManager.snapshot {
-            let isToggle = !weather.upcomingHours.isEmpty && !isNowPaneQuiet(nowItems(now: Date()))
+            let items = nowItems(now: Date())
+            let isToggle = !weather.upcomingHours.isEmpty && !isNowPaneQuiet(items) && !showsAgendaAndForecast(items)
             Group {
                 if isToggle {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { showsHourlyWeather.toggle() }
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showsForecast.toggle()
+                            openForecastDay = nil
+                        }
                     } label: {
                         weatherChipLabel(weather, isToggle: true)
+                            // Easier to hit than the small text it is.
+                            .padding(.leading, 14)
+                            .padding(.trailing, 12)
+                            .padding(.top, 12)
+                            .padding(.bottom, 7)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .padding(.leading, -14)
+                    .padding(.trailing, -12)
+                    .padding(.top, -12)
+                    .padding(.bottom, -7)
                 } else {
                     weatherChipLabel(weather, isToggle: false)
                 }
@@ -1521,6 +1702,11 @@ struct DynamicNotchView: View {
 
     private func weatherChipLabel(_ weather: WeatherSnapshot, isToggle: Bool) -> some View {
         HStack(spacing: 4) {
+            if isMediaQuiet {
+                Text(WeatherManager.summary(code: weather.code, turkish: settings.language == .turkish))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(primaryColor.opacity(0.5))
+            }
             if let rain = weather.rain {
                 Image(systemName: rain.isSnow ? "snowflake" : "umbrella.fill")
                     .font(.system(size: 9, weight: .bold))
@@ -1533,7 +1719,7 @@ struct DynamicNotchView: View {
                 .font(.system(size: 11, weight: .semibold).monospacedDigit())
                 .foregroundStyle(primaryColor)
             if isToggle {
-                Image(systemName: showsHourlyWeather ? "chevron.up" : "chevron.down")
+                Image(systemName: showsForecast ? "chevron.up" : "chevron.down")
                     .font(.system(size: 7, weight: .bold))
                     .foregroundStyle(primaryColor.opacity(0.4))
             }
@@ -1593,7 +1779,7 @@ struct DynamicNotchView: View {
     }
 
     /// An event row: calendar colour, title, when, and Join for video calls.
-    private func eventCard(_ event: CalendarEventInfo, now: Date) -> some View {
+    private func eventCard(_ event: CalendarEventInfo, now: Date, isRoomy: Bool = false) -> some View {
         Button {
             calendarManager.join(event)
         } label: {
@@ -1604,11 +1790,11 @@ struct DynamicNotchView: View {
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(event.title)
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: isRoomy ? 11.5 : 10, weight: .semibold))
                         .foregroundStyle(primaryColor)
                         .lineLimit(1)
                     Text(eventTimeText(event, now: now))
-                        .font(.system(size: 8))
+                        .font(.system(size: isRoomy ? 9.5 : 8))
                         .foregroundStyle(event.isOngoing(at: now) && !event.isAllDay ? accent : primaryColor.opacity(0.48))
                         .lineLimit(1)
                 }
@@ -1617,10 +1803,10 @@ struct DynamicNotchView: View {
 
                 if event.joinURL != nil {
                     Text(localized("Katıl", "Join"))
-                        .font(.system(size: 9, weight: .bold))
+                        .font(.system(size: isRoomy ? 10.5 : 9, weight: .bold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .frame(height: 20)
+                        .padding(.horizontal, isRoomy ? 11 : 9)
+                        .frame(height: isRoomy ? 24 : 20)
                         .background(Capsule().fill(Color.green.opacity(0.85)))
                 } else {
                     Image(systemName: "chevron.right")
@@ -1628,8 +1814,8 @@ struct DynamicNotchView: View {
                         .foregroundStyle(primaryColor.opacity(0.3))
                 }
             }
-            .padding(.horizontal, 9)
-            .frame(height: 39)
+            .padding(.horizontal, isRoomy ? 11 : 9)
+            .frame(minHeight: isRoomy ? 32 : 39, maxHeight: isRoomy ? .infinity : 39)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(primaryColor.opacity(0.075))
@@ -2458,7 +2644,7 @@ struct DynamicNotchView: View {
     /// "Claude izin istiyor" or, for a question, "Claude soru soruyor".
     private func agentRequestKind(_ permission: AgentPermission) -> String {
         permission.questions.isEmpty
-            ? localized("\(permission.source.name) izin istiyor", "\(permission.source.name) is asking for permission")
+            ? localized("\(permission.source.name) izin istiyor", "\(permission.source.name) asks permission")
             : localized("\(permission.source.name) soru soruyor", "\(permission.source.name) has a question")
     }
 
@@ -3017,7 +3203,7 @@ struct DynamicNotchView: View {
                 .foregroundStyle(primaryColor.opacity(0.9))
                 .lineLimit(1)
                 .truncationMode(.middle)
-            Text([shelfKindLabel(details.kind), details.size].compactMap { $0 }.joined(separator: " · "))
+            Text([shelfKindLabel(details.kind), details.byteCount.map(shelfSizeLabel)].compactMap { $0 }.joined(separator: " · "))
                 .font(.system(size: 8))
                 .foregroundStyle(primaryColor.opacity(0.45))
                 .lineLimit(1)
@@ -3037,6 +3223,14 @@ struct DynamicNotchView: View {
                 withAnimation(.easeInOut(duration: 0.2)) { fileShelfManager.remove(url) }
             }
         }
+    }
+
+    /// In islo.'s own language, which need not be the Mac's ("bayt"/"byte").
+    private func shelfSizeLabel(_ byteCount: Int64) -> String {
+        byteCount.formatted(ByteCountFormatStyle(
+            style: .file,
+            locale: Locale(identifier: settings.language == .turkish ? "tr_TR" : "en_US")
+        ))
     }
 
     private func shelfKindLabel(_ kind: String) -> String {
@@ -3375,10 +3569,7 @@ struct DynamicNotchView: View {
             if layout.hasCameraHousing {
                 HStack(spacing: 0) {
                     dashboardNavigationLeading
-                        .padding(.trailing, 8)
-                        // Never into the rounded corner: a long tab name
-                        // falls back to icons instead of pushing Home out.
-                        .padding(.leading, bodyInset + 8)
+                        .padding(.trailing, 6)
                         .frame(
                             width: dashboardNotchWingWidth,
                             alignment: .trailing
@@ -3389,42 +3580,95 @@ struct DynamicNotchView: View {
                         .accessibilityHidden(true)
 
                     dashboardNavigationTrailing
-                        .padding(.leading, 12)
+                        .padding(.leading, 6)
                         .frame(
                             width: dashboardNotchWingWidth,
                             alignment: .leading
                         )
                 }
-                .frame(height: max(layout.notchBandHeight + 8, 38))
             } else {
                 HStack(spacing: 8) {
                     dashboardNavigationLeading
                     Spacer(minLength: 12)
                     dashboardNavigationTrailing
                 }
-                .padding(.horizontal, 18)
-                .padding(.vertical, 8)
+                .padding(.horizontal, bodyPadding(16, gap: 12))
             }
         }
-        .foregroundStyle(primaryColor.opacity(0.78))
-        .padding(.bottom, 8)
+        .frame(height: navigationBandHeight + navigationReachBelow)
+        .padding(.bottom, 8 - navigationReachBelow)
+        // The button names hang over the cards below.
+        .zIndex(1)
     }
 
-    /// The tabs beside the camera housing; if the selected tab's name
-    /// doesn't fit (many tabs, a badge), they fall back to icons only.
+    private var navigationBandHeight: CGFloat {
+        layout.hasCameraHousing ? max(layout.notchBandHeight + 8, 38) : 43
+    }
+
+    /// How far a top button answers below its row.
+    private var navigationReachBelow: CGFloat { 6 }
+
+    /// Beside the camera housing every tab gets the same slot, so none moves
+    /// when another one is selected.
+    private var navigationSlotWidth: CGFloat {
+        guard layout.hasCameraHousing else { return 38 }
+        // Never into the rounded corner.
+        let available = dashboardNotchWingWidth - bodyInset - 8 - 6
+        return min(38, available / CGFloat(max(visibleDashboardSections.count, 1)))
+    }
+
     private var dashboardNavigationLeading: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 2) {
-                ForEach(visibleDashboardSections, id: \.self) { section in
-                    dashboardNavigationItem(section, showsLabel: true)
-                }
+        HStack(spacing: 0) {
+            ForEach(visibleDashboardSections, id: \.self) { section in
+                dashboardNavigationItem(section)
             }
-            HStack(spacing: 2) {
-                ForEach(visibleDashboardSections, id: \.self) { section in
-                    dashboardNavigationItem(section, showsLabel: false)
+        }
+    }
+
+    /// The whole slot is the button, from the screen's top edge to just above
+    /// the cards: the pointer can be thrown at it, no aiming needed.
+    private func navigationButton<Content: View>(
+        _ name: String,
+        width: CGFloat,
+        showsName: Bool = true,
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Button(action: action) {
+            content()
+                .frame(minWidth: width)
+                .frame(height: navigationBandHeight)
+                .padding(.bottom, navigationReachBelow)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isInside in
+            withAnimation(.easeOut(duration: 0.12)) {
+                if isInside {
+                    hoveredNavigationItem = name
+                } else if hoveredNavigationItem == name {
+                    hoveredNavigationItem = nil
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if showsName, hoveredNavigationItem == name {
+                Text(name)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(primaryColor.opacity(0.95))
+                    .padding(.horizontal, 9)
+                    .frame(height: 21)
+                    .background(Capsule().fill(Color(white: 0.2)))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+                    .shadow(color: .black.opacity(0.45), radius: 5, y: 2)
+                    .fixedSize()
+                    .offset(y: 16)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+        }
+        .accessibilityLabel(Text(name))
     }
 
     private var visibleDashboardSections: [DashboardSection] {
@@ -3443,24 +3687,32 @@ struct DynamicNotchView: View {
     }
 
     private var dashboardNavigationTrailing: some View {
-        HStack(spacing: 8) {
-            smallUtilityButton(
-                icon: "gearshape.fill",
-                label: localized("Ayarlar", "Settings")
-            ) {
+        HStack(spacing: 0) {
+            navigationUtilityButton("gearshape.fill", localized("Ayarlar", "Settings")) {
                 NotificationCenter.default.post(
                     name: .isloShowSettings,
                     object: nil
                 )
             }
 
-            smallUtilityButton(
-                icon: "chevron.up",
-                label: localized("Küçült", "Collapse")
-            ) {
+            navigationUtilityButton("chevron.up", localized("Küçült", "Collapse")) {
                 isPinned = false
                 setPresentation(.idle)
             }
+        }
+    }
+
+    private func navigationUtilityButton(
+        _ symbol: String,
+        _ name: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        navigationButton(name, width: 40, action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(primaryColor.opacity(hoveredNavigationItem == name ? 1 : 0.78))
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(primaryColor.opacity(hoveredNavigationItem == name ? 0.18 : 0.09)))
         }
     }
 
@@ -3468,50 +3720,61 @@ struct DynamicNotchView: View {
         max((preferredSize.width - layout.cameraHousingWidth) / 2, 0)
     }
 
-    /// The selected section opens into a capsule with its name; the others
-    /// stay as icons. One shared capsule slides between them.
-    private func dashboardNavigationItem(_ section: DashboardSection, showsLabel: Bool = true) -> some View {
+    /// One shared capsule slides to the selected tab. Without a camera
+    /// housing there is room for the selected tab's name as well.
+    private func dashboardNavigationItem(_ section: DashboardSection) -> some View {
+        let name = dashboardSectionLabel(section)
         let isSelected = dashboardSection == section
+        let isHovered = hoveredNavigationItem == name
+        let showsLabel = isSelected && !layout.hasCameraHousing
         let badge = section == .notifications ? notificationMonitor.unreadCount : (section == .agents ? agentHub.waitingCount : 0)
 
-        return Button {
+        return navigationButton(name, width: navigationSlotWidth, showsName: !showsLabel) {
             selectDashboardSection(section)
-        } label: {
-            HStack(spacing: 5) {
+        } content: {
+            HStack(spacing: 6) {
                 Image(systemName: dashboardSectionSymbol(section))
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 20)
+                    .overlay(alignment: .topTrailing) { navigationBadge(badge) }
 
-                if isSelected, showsLabel {
-                    Text(dashboardSectionLabel(section))
-                        .font(.system(size: 11, weight: .semibold))
+                if showsLabel {
+                    Text(name)
+                        .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                         .fixedSize()
                         .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
                 }
-
-                if badge > 0 {
-                    Text("\(badge)")
-                        .font(.system(size: 9, weight: .bold).monospacedDigit())
-                        .foregroundStyle(accent)
-                }
             }
-            .foregroundStyle(isSelected ? primaryColor : primaryColor.opacity(0.5))
-            .padding(.horizontal, isSelected && showsLabel ? 9 : (badge > 0 ? 6 : 0))
-            .frame(minWidth: 24, minHeight: 27)
+            .foregroundStyle(primaryColor.opacity(isSelected ? 1 : (isHovered ? 0.9 : 0.55)))
+            .padding(.horizontal, showsLabel ? 11 : 0)
+            .frame(minWidth: navigationSlotWidth - 2, minHeight: 30)
             .background {
                 if isSelected {
                     Capsule()
-                        .fill(primaryColor.opacity(0.16))
+                        .fill(primaryColor.opacity(0.17))
                         .matchedGeometryEffect(id: "selectedSection", in: navigationNamespace)
+                } else if isHovered {
+                    Capsule().fill(primaryColor.opacity(0.08))
                 }
             }
-            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .help(dashboardSectionLabel(section))
-        .accessibilityLabel(Text(dashboardSectionLabel(section)))
         .accessibilityValue(Text(badge > 0 ? "\(badge)" : ""))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private func navigationBadge(_ count: Int) -> some View {
+        if count > 0 {
+            Text(count > 99 ? "99+" : "\(count)")
+                .font(.system(size: 8, weight: .heavy).monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 3.5)
+                .frame(minWidth: 13, minHeight: 13)
+                .background(Capsule().fill(accent))
+                .fixedSize()
+                .offset(x: 5, y: -5)
+        }
     }
 
     private func dashboardSectionSymbol(_ section: DashboardSection) -> String {
@@ -3934,7 +4197,8 @@ struct DynamicNotchView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .contentShape(Rectangle())
         .onTapGesture {
-            showsHourlyWeather = true
+            showsForecast = true
+            openForecastDay = weatherManager.snapshot?.upcomingDays.first?.date
             openDashboard(at: .home)
         }
         .accessibilityElement(children: .combine)
@@ -5476,23 +5740,6 @@ struct DynamicNotchView: View {
         .help(label)
     }
 
-    private func smallUtilityButton(
-        icon: String,
-        label: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(primaryColor.opacity(0.78))
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(primaryColor.opacity(0.09)))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(label))
-        .help(label)
-    }
-
     // MARK: - Interaction and State
 
     private func handleContinuousHover(_ phase: HoverPhase) {
@@ -5629,7 +5876,9 @@ struct DynamicNotchView: View {
 
         if newValue == .idle {
             autoClearPicker = nil
-            showsHourlyWeather = false
+            showsForecast = false
+            openForecastDay = nil
+            hoveredNavigationItem = nil
             // A drag cut short by closing never reports its end.
             isInteracting = false
             isScrubbing = false

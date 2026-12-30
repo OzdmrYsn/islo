@@ -935,7 +935,7 @@ struct SettingsView: View {
                 shortcutFavoritesPicker
             }
         case .weather:
-            group(footer: text("Ana sayfada hava durumuna tıklayınca saatlik tahmin açılır.", "Click the weather on Home for the hourly forecast.")) {
+            group(footer: text("Ana sayfada bir güne tıklayınca o günün saatlik tahmini açılır.", "Click a day on Home for its hourly forecast.")) {
                 row(text("Yağmur uyarısı", "Rain alert"), subtitle: text("Yağmur bir saat içinde başlayacaksa çentik haber verir.", "The notch tells you when rain starts within the hour.")) {
                     switchControl($settings.rainAlertsEnabled)
                 }
@@ -1290,7 +1290,9 @@ struct SettingsView: View {
         case .shortcuts:
             text("Kısayollar uygulamasından en fazla 7 kısayol seç; çentikte renkli kutucuklar olarak durur.", "Pick up to 7 shortcuts from the Shortcuts app; they sit in the notch as coloured tiles.")
         case .keepAwake:
-            text("Bu anahtar düğmeyi gösterir; Mac'i uyanık tutan, çentiğin Ana sayfasındaki fincan düğmesidir. Ona bastığında Mac, sen yeniden basana kadar uyumaz. Kapağı kapatırsan macOS Mac'i yine uyutur (şarja ve harici ekrana bağlıyken hariç) ve Wi-Fi o zaman kopar.", "This switch shows the button; the cup button on the notch's Home is what keeps your Mac awake. Press it and your Mac won't sleep until you press it again. Closing the lid still puts your Mac to sleep (unless it's plugged in with an external display), and the Wi-Fi drops then.")
+            LidSleep.hasLid
+                ? text("Bu anahtar düğmeyi gösterir; Mac'i uyanık tutan, çentiğin Ana sayfasındaki fincan düğmesidir. Bir kez basınca Mac ve ekranı açık kalır. Bir daha basınca “Hep uyanık” olur: kapağı kapatsan da Mac çalışır, Wi‑Fi bağlı kalır. Üçüncü basış kapatır. Hep uyanıkken Mac'i çantaya koyma; ısınır ve pili azalır. Pil %10'a inince uyumasına izin verilir.", "This switch shows the button; the cup button on the notch's Home is what keeps your Mac awake. Press it once and your Mac and its screen stay on. Press again for “Always awake”: your Mac keeps running and the Wi‑Fi stays connected even with the lid closed. A third press turns it off. Don't put an always-awake Mac in a bag; it gets warm and drains. At 10% battery it may sleep again.")
+                : text("Bu anahtar düğmeyi gösterir; Mac'i uyanık tutan, çentiğin Ana sayfasındaki fincan düğmesidir. Ona bastığında Mac, sen yeniden basana kadar uyumaz.", "This switch shows the button; the cup button on the notch's Home is what keeps your Mac awake. Press it and your Mac won't sleep until you press it again.")
         case .weather:
             text("Veriler ücretsiz Open-Meteo'dan gelir; konum izni gerekmez. Şehir, Mac'in saat diliminden bulunur ya da yukarıdan seçilir.", "Data comes from the free Open-Meteo service with no location permission. The city comes from your Mac's time zone, or pick one above.")
         case .lyrics:

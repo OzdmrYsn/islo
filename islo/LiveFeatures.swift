@@ -8,6 +8,7 @@ import EventKit
 import IOKit.ps
 import Network
 import QuickLookThumbnailing
+import SwiftUI
 
 // MARK: - Calendar
 
@@ -1190,8 +1191,12 @@ struct WeatherSnapshot: Equatable {
     let high: Double
     let low: Double
     let locationName: String
-    /// This hour and the next few.
+    /// From this hour to the end of the last day.
     var hourly: [HourlyForecast] = []
+    /// Today and the days after it.
+    var days: [DailyForecast] = []
+    /// The place's own clock: its days and hours are named by it.
+    var timeZone = TimeZone.current
     /// Rain starting within the hour, when it isn't raining yet.
     var rain: RainOutlook?
     var fetchedAt = Date()
@@ -1202,6 +1207,34 @@ struct WeatherSnapshot: Equatable {
         let hourAgo = Date().addingTimeInterval(-3_600)
         return hourly.filter { $0.date > hourAgo }
     }
+
+    /// The days that aren't over yet.
+    var upcomingDays: [DailyForecast] {
+        let now = Date()
+        return days.filter { $0.end > now }
+    }
+
+    /// A day's hours. Today runs from now on, past midnight when the evening
+    /// has fewer than `minimum` left.
+    func hours(of day: DailyForecast, atLeast minimum: Int) -> [HourlyForecast] {
+        let ahead = upcomingHours
+        let hours = ahead.filter { $0.date >= day.date && $0.date < day.end }
+        return day.isToday && hours.count < minimum ? Array(ahead.prefix(minimum)) : hours
+    }
+}
+
+struct DailyForecast: Equatable, Identifiable {
+    /// Midnight to midnight where the forecast is for.
+    let date: Date
+    let end: Date
+    let high: Double
+    let low: Double
+    let code: Int
+    /// Highest chance of rain or snow in any hour left of the day, 0–100.
+    let precipitationChance: Int
+
+    var id: Date { date }
+    var isToday: Bool { date <= Date() && Date() < end }
 }
 
 struct HourlyForecast: Equatable, Identifiable {
@@ -1424,14 +1457,13 @@ final class WeatherManager: ObservableObject {
             URLQueryItem(name: "latitude", value: String(location.latitude)),
             URLQueryItem(name: "longitude", value: String(location.longitude)),
             URLQueryItem(name: "current", value: "temperature_2m,weather_code,is_day,precipitation"),
-            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min"),
+            URLQueryItem(name: "daily", value: "temperature_2m_max,temperature_2m_min,weather_code"),
             URLQueryItem(name: "hourly", value: "temperature_2m,weather_code,is_day,precipitation_probability"),
             URLQueryItem(name: "minutely_15", value: "precipitation"),
-            URLQueryItem(name: "forecast_hours", value: "8"),
             URLQueryItem(name: "forecast_minutely_15", value: "8"),
             URLQueryItem(name: "timeformat", value: "unixtime"),
             URLQueryItem(name: "timezone", value: "auto"),
-            URLQueryItem(name: "forecast_days", value: "1")
+            URLQueryItem(name: "forecast_days", value: "7")
         ]
         if fahrenheit { items.append(URLQueryItem(name: "temperature_unit", value: "fahrenheit")) }
         components?.queryItems = items
@@ -1471,13 +1503,35 @@ final class WeatherManager: ObservableObject {
                 precipitationChance: Int(((hourChance[safe: index] ?? nil) ?? 0).rounded())
             ))
         }
-        hourly = Array(hourly.prefix(6))
+
+        let dayStarts = numbers(daily, "time")
+        let dayHighs = numbers(daily, "temperature_2m_max")
+        let dayLows = numbers(daily, "temperature_2m_min")
+        let dayCodes = numbers(daily, "weather_code")
+        var days: [DailyForecast] = []
+        for index in dayStarts.indices {
+            guard let start = dayStarts[index], let high = dayHighs[safe: index] ?? nil,
+                  let low = dayLows[safe: index] ?? nil else { continue }
+            let date = Date(timeIntervalSince1970: start)
+            let end = (dayStarts[safe: index + 1] ?? nil).map { Date(timeIntervalSince1970: $0) }
+                ?? date.addingTimeInterval(86_400)
+            let hours = hourly.filter { $0.date >= date && $0.date < end }
+            days.append(DailyForecast(
+                date: date,
+                end: end,
+                high: high,
+                low: low,
+                code: Self.dayCode(hours, from: date) ?? Int((dayCodes[safe: index] ?? nil) ?? Double(code)),
+                precipitationChance: hours.map(\.precipitationChance).max() ?? 0
+            ))
+        }
 
         // Each quarter-hour holds the rain of the 15 minutes before it.
         let quarterBlock = root["minutely_15"] as? [String: Any]
         let quarterTimes = numbers(quarterBlock, "time").compactMap { $0 }.map { Date(timeIntervalSince1970: $0) }
         let quarterRain = numbers(quarterBlock, "precipitation").map { $0 ?? 0 }
         let wetCodes = Self.rainCodes.union(Self.snowCodes)
+        let nextHours = hourly.prefix(10)
         let rainingNow = ((current["precipitation"] as? NSNumber)?.doubleValue ?? 0) >= 0.1
             || wetCodes.contains(code)
         var rain: RainOutlook?
@@ -1487,15 +1541,15 @@ final class WeatherManager: ObservableObject {
                 quarterTimes[$0] > now && (quarterRain[safe: $0] ?? 0) >= 0.1
             }) {
                 start = max(quarterTimes[index].addingTimeInterval(-15 * 60), now)
-            } else if let hour = hourly.first(where: {
+            } else if let hour = nextHours.first(where: {
                 $0.date > now && $0.precipitationChance >= 60 && wetCodes.contains($0.code)
             }) {
                 start = max(hour.date.addingTimeInterval(-45 * 60), now)
             }
             if let start, start.timeIntervalSince(now) <= 75 * 60 {
-                let thatHour = hourly.last(where: { $0.date <= start.addingTimeInterval(3_600) })
+                let thatHour = nextHours.last(where: { $0.date <= start.addingTimeInterval(3_600) })
                 // The amounts are melted snow, too; the sky says which it is.
-                let nextWet = hourly.first { $0.date > start.addingTimeInterval(-3_600) && wetCodes.contains($0.code) }
+                let nextWet = nextHours.first { $0.date > start.addingTimeInterval(-3_600) && wetCodes.contains($0.code) }
                 rain = RainOutlook(
                     start: start,
                     chance: thatHour?.precipitationChance,
@@ -1513,8 +1567,28 @@ final class WeatherManager: ObservableObject {
             low: low,
             locationName: location.name,
             hourly: hourly,
+            days: days,
+            timeZone: (root["timezone"] as? String).flatMap(TimeZone.init(identifier:)) ?? .current,
             rain: rain
         )
+    }
+
+    /// The one sky that stands for a day. The service names a day after its
+    /// worst hour, so an hour of fog before dawn would make a sunny day grey:
+    /// here rain counts once it is likely or lasts, and otherwise it's what
+    /// most of the waking hours look like.
+    nonisolated static func dayCode(_ hours: [HourlyForecast], from start: Date) -> Int? {
+        let wetCodes = rainCodes.union(snowCodes)
+        let wet = hours.filter { wetCodes.contains($0.code) }
+        if wet.count >= 2 || wet.contains(where: { $0.precipitationChance >= 40 }) {
+            return wet.map(\.code).max()
+        }
+        let dry = hours.filter { !wetCodes.contains($0.code) }
+        let waking = dry.filter { (7..<22).contains(Int($0.date.timeIntervalSince(start) / 3_600)) }
+        // 1 and 2 share a picture.
+        let codes = (waking.isEmpty ? dry : waking).map { $0.code == 1 ? 2 : $0.code }
+        return Dictionary(grouping: codes) { $0 }
+            .max { ($0.value.count, $0.key) < ($1.value.count, $1.key) }?.key
     }
 
     /// WMO codes for drizzle, rain, showers and thunderstorms.
@@ -1553,6 +1627,369 @@ final class WeatherManager: ObservableObject {
         case 95, 96, 99: turkish ? "Gök gürültülü" : "Thunderstorm"
         default: turkish ? "Bulutlu" : "Cloudy"
         }
+    }
+}
+
+// MARK: - Weather on Home
+
+/// The coming days side by side; clicking one turns it into that day's hours,
+/// and the day's name on top leads back.
+struct WeatherForecastPane: View {
+    let weather: WeatherSnapshot
+    /// The whole pane, or the narrow column beside the agenda or a song.
+    let isWide: Bool
+    @Binding var selectedDay: Date?
+    let isTurkish: Bool
+    let uses12HourClock: Bool
+    let primaryColor: Color
+    /// "Rain in 20 min", when it is about to.
+    let rainText: String?
+
+    @State private var hoveredDay: Date?
+    @State private var isBackHovered = false
+
+    private static let rainBlue = Color(red: 0.45, green: 0.72, blue: 1)
+    private static let headerHeight: CGFloat = 13
+
+    private var days: [DailyForecast] { Array(weather.upcomingDays.prefix(isWide ? 7 : 5)) }
+    private var visibleHours: Int { isWide ? 10 : 5 }
+
+    var body: some View {
+        let days = days
+        let open = days.first { $0.date == selectedDay }
+        VStack(alignment: .leading, spacing: 6) {
+            if let open {
+                backHeader(open)
+                WeatherHourStrip(
+                    hours: weather.hours(of: open, atLeast: visibleHours),
+                    visibleCount: visibleHours,
+                    startsNow: open.isToday,
+                    timeZone: weather.timeZone,
+                    isTurkish: isTurkish,
+                    uses12HourClock: uses12HourClock,
+                    primaryColor: primaryColor,
+                    rainBlue: Self.rainBlue
+                )
+                .id(open.date)
+                .background(stripBackground)
+                .transition(.opacity)
+            } else {
+                daysHeader(days)
+                HStack(spacing: 0) {
+                    let showsChance = days.contains { WeatherChanceText.isWorthShowing($0.precipitationChance) }
+                    ForEach(days) { day in dayButton(day, showsChance: showsChance) }
+                }
+                .frame(maxHeight: .infinity)
+                .background(stripBackground)
+                .transition(.opacity)
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private var stripBackground: some View {
+        RoundedRectangle(cornerRadius: 12, style: .continuous)
+            .fill(primaryColor.opacity(0.075))
+    }
+
+    // MARK: Days
+
+    @ViewBuilder
+    private func daysHeader(_ days: [DailyForecast]) -> some View {
+        Group {
+            if let rainText {
+                rainLabel(rainText)
+            } else {
+                Text(outlookText(days))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(primaryColor.opacity(0.5))
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.85)
+        .frame(height: Self.headerHeight)
+    }
+
+    private func rainLabel(_ text: String) -> some View {
+        Label(text, systemImage: weather.rain?.isSnow == true ? "snowflake" : "umbrella.fill")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(Self.rainBlue)
+    }
+
+    private func dayButton(_ day: DailyForecast, showsChance: Bool) -> some View {
+        let isHovered = hoveredDay == day.date
+        return Button {
+            withAnimation(.easeInOut(duration: 0.2)) { selectedDay = day.date }
+        } label: {
+            VStack(spacing: showsChance ? 3 : 5) {
+                Text(dayName(day, short: !isWide))
+                    .font(.system(size: isWide ? 9.5 : 8.5, weight: .semibold))
+                    .foregroundStyle(primaryColor.opacity(day.isToday || isHovered ? 0.85 : 0.5))
+                Image(systemName: WeatherManager.symbolName(code: day.code, isDay: true))
+                    .symbolRenderingMode(.multicolor)
+                    .font(.system(size: isWide ? 14 : 13))
+                    .frame(height: 16)
+                HStack(alignment: .firstTextBaseline, spacing: isWide ? 5 : 2) {
+                    Text(degrees(day.high))
+                        .font(.system(size: isWide ? 11 : 10.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(primaryColor)
+                    Text(degrees(day.low))
+                        .font(.system(size: isWide ? 11 : 8.5, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(primaryColor.opacity(0.45))
+                }
+                if showsChance {
+                    WeatherChanceText(chance: day.precipitationChance, isTurkish: isTurkish, color: Self.rainBlue)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 1)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(primaryColor.opacity(isHovered ? 0.1 : 0))
+                    .padding(2)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredDay = day.date } else if hoveredDay == day.date { hoveredDay = nil }
+        }
+        .help(isTurkish ? "Saat saat göster" : "Show hour by hour")
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(Text([
+            dayName(day, short: false),
+            WeatherManager.summary(code: day.code, turkish: isTurkish),
+            rangeText(day)
+        ].joined(separator: ", ")))
+    }
+
+    private func outlookText(_ days: [DailyForecast]) -> String {
+        let wetCodes = WeatherManager.rainCodes.union(WeatherManager.snowCodes)
+        guard let wet = days.first(where: { wetCodes.contains($0.code) }) else {
+            return isTurkish
+                ? "Önümüzdeki \(days.count) gün yağış beklenmiyor"
+                : "No rain expected in the next \(days.count) days"
+        }
+        let isSnow = WeatherManager.snowCodes.contains(wet.code)
+        // Today it may be raining already.
+        if wet.isToday {
+            return isTurkish ? "Bugün \(isSnow ? "kar yağışlı" : "yağmurlu")" : "\(isSnow ? "Snow" : "Rain") today"
+        }
+        let name = dayName(wet, short: false)
+        if isTurkish { return "\(name) \(isSnow ? "kar" : "yağmur") bekleniyor" }
+        return "\(isSnow ? "Snow" : "Rain") expected on \(name)"
+    }
+
+    // MARK: One day
+
+    private func backHeader(_ day: DailyForecast) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.2)) { selectedDay = nil }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(primaryColor.opacity(isBackHovered ? 0.95 : 0.6))
+                Text(dayName(day, short: false))
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(primaryColor.opacity(isBackHovered ? 1 : 0.85))
+                if day.isToday, let rainText {
+                    rainLabel(rainText)
+                } else {
+                    Text(isWide ? rangeText(day) : "\(degrees(day.high)) / \(degrees(day.low))")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(primaryColor.opacity(0.5))
+                }
+                Spacer(minLength: 0)
+            }
+            .lineLimit(1)
+            .frame(height: Self.headerHeight)
+            // A small line, a big target: up to the date, down to the hours.
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.vertical, -6)
+        .onHover { isBackHovered = $0 }
+        .onDisappear { isBackHovered = false }
+        .help(isTurkish ? "Günlere dön" : "Back to the days")
+        .zIndex(1)
+    }
+
+    private func rangeText(_ day: DailyForecast) -> String {
+        isTurkish
+            ? "En yüksek \(degrees(day.high)) · En düşük \(degrees(day.low))"
+            : "High \(degrees(day.high)) · Low \(degrees(day.low))"
+    }
+
+    private func dayName(_ day: DailyForecast, short: Bool) -> String {
+        if day.isToday { return isTurkish ? "Bugün" : "Today" }
+        return WeatherClock.text(day.date, template: short ? "ccc" : "cccc", zone: weather.timeZone, turkish: isTurkish)
+    }
+
+    private func degrees(_ value: Double) -> String { "\(Int(value.rounded()))°" }
+}
+
+/// A day's hours in one row. A whole day doesn't fit: it scrolls, and the
+/// arrows at the ends turn a page for those without a trackpad.
+private struct WeatherHourStrip: View {
+    let hours: [HourlyForecast]
+    let visibleCount: Int
+    let startsNow: Bool
+    let timeZone: TimeZone
+    let isTurkish: Bool
+    let uses12HourClock: Bool
+    let primaryColor: Color
+    let rainBlue: Color
+
+    /// The first hour in view.
+    @State private var position = 0
+
+    private var lastPosition: Int { max(hours.count - visibleCount, 0) }
+    /// Another day opens at eight in the morning, not at midnight.
+    private var firstPosition: Int { startsNow ? 0 : min(8, lastPosition) }
+
+    var body: some View {
+        let showsChance = hours.contains { WeatherChanceText.isWorthShowing($0.precipitationChance) }
+        ScrollViewReader { proxy in
+            HStack(spacing: 0) {
+                if lastPosition > 0 { arrow(-1, proxy) }
+                GeometryReader { area in
+                    let width = area.size.width / CGFloat(max(min(visibleCount, hours.count), 1))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(Array(hours.enumerated()), id: \.element.id) { index, hour in
+                                cell(hour, isNow: startsNow && index == 0, showsChance: showsChance)
+                                    .frame(width: width, height: area.size.height)
+                                    .id(index)
+                            }
+                        }
+                        .background(ScrollOffsetReader { offset in
+                            guard width > 0 else { return }
+                            let first = min(max(Int((offset / width).rounded()), 0), lastPosition)
+                            if first != position { position = first }
+                        })
+                    }
+                    .onAppear {
+                        position = firstPosition
+                        proxy.scrollTo(firstPosition, anchor: .leading)
+                    }
+                }
+                if lastPosition > 0 { arrow(1, proxy) }
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    private func arrow(_ direction: Int, _ proxy: ScrollViewProxy) -> some View {
+        let isAtEnd = direction < 0 ? position <= 0 : position >= lastPosition
+        return Button {
+            let target = min(max(position + direction * (visibleCount - 1), 0), lastPosition)
+            position = target
+            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(target, anchor: .leading) }
+        } label: {
+            Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(primaryColor.opacity(isAtEnd ? 0.15 : 0.6))
+                .frame(width: 20)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isAtEnd)
+        .help(direction < 0
+            ? (isTurkish ? "Önceki saatler" : "Earlier hours")
+            : (isTurkish ? "Sonraki saatler" : "Later hours"))
+    }
+
+    private func cell(_ hour: HourlyForecast, isNow: Bool, showsChance: Bool) -> some View {
+        VStack(spacing: showsChance ? 3 : 5) {
+            Text(isNow ? (isTurkish ? "Şimdi" : "Now") : WeatherClock.text(
+                hour.date, template: uses12HourClock ? "ha" : "HH", zone: timeZone, turkish: isTurkish
+            ))
+            .font(.system(size: 8.5, weight: .semibold))
+            .foregroundStyle(primaryColor.opacity(isNow ? 0.85 : 0.5))
+            Image(systemName: WeatherManager.symbolName(code: hour.code, isDay: hour.isDay))
+                .symbolRenderingMode(.multicolor)
+                .font(.system(size: 13))
+                .frame(height: 16)
+            Text("\(Int(hour.temperature.rounded()))°")
+                .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(primaryColor)
+            if showsChance {
+                WeatherChanceText(chance: hour.precipitationChance, isTurkish: isTurkish, color: rainBlue)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
+
+/// The chance of rain, once it's worth a word. The line stays, empty, when
+/// a neighbour has one, so the rows keep level.
+private struct WeatherChanceText: View {
+    let chance: Int
+    let isTurkish: Bool
+    let color: Color
+
+    static func isWorthShowing(_ chance: Int) -> Bool { chance >= 20 }
+
+    var body: some View {
+        Text(Self.isWorthShowing(chance) ? (isTurkish ? "%\(chance)" : "\(chance)%") : " ")
+            .font(.system(size: 8, weight: .semibold).monospacedDigit())
+            .foregroundStyle(color)
+    }
+}
+
+/// Reports how far the scroll view around it has moved sideways. SwiftUI only
+/// tells that itself from macOS 15 on.
+private struct ScrollOffsetReader: NSViewRepresentable {
+    let onScroll: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> Reader { Reader() }
+    func updateNSView(_ view: Reader, context: Context) { view.onScroll = onScroll }
+
+    final class Reader: NSView {
+        var onScroll: ((CGFloat) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+            clip.postsBoundsChangedNotifications = true
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(moved(_:)), name: NSView.boundsDidChangeNotification, object: clip
+            )
+        }
+
+        @objc private func moved(_ notification: Notification) {
+            guard let clip = notification.object as? NSClipView else { return }
+            let offset = clip.bounds.minX
+            // It can move while the view is being laid out.
+            DispatchQueue.main.async { [weak self] in self?.onScroll?(offset) }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Day and hour names by the forecast's own clock.
+@MainActor
+private enum WeatherClock {
+    private static var formatters: [String: DateFormatter] = [:]
+
+    static func text(_ date: Date, template: String, zone: TimeZone, turkish: Bool) -> String {
+        let key = "\(template)-\(zone.identifier)-\(turkish)"
+        if let formatter = formatters[key] { return formatter.string(from: date) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: turkish ? "tr_TR" : "en_US")
+        formatter.timeZone = zone
+        formatter.setLocalizedDateFormatFromTemplate(template)
+        formatters[key] = formatter
+        return formatter.string(from: date)
     }
 }
 
